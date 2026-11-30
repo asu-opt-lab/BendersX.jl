@@ -22,6 +22,9 @@ using JuMP
         @test copied.scalar === destination[:scalar]
         @test owner_model(copied.scalar) === destination
         @test !is_binary(copied.scalar)
+
+        constraint = @constraint(destination, copied.scalar == 1)
+        @test normalized_coefficient(constraint, copied.scalar) == 1
     end
 
     for key in (:vector, :matrix, :offset, :named, :mixed, :triangular, :filtered)
@@ -31,8 +34,11 @@ using JuMP
             @test target === destination[key]
             @test typeof(target) === typeof(original)
             @test Set(eachindex(target)) == Set(eachindex(original))
+
+            constraint = @constraint(destination, sum(target) == 1)
             for index in eachindex(original)
                 @test owner_model(target[index]) === destination
+                @test normalized_coefficient(constraint, target[index]) == 1
             end
         end
     end
