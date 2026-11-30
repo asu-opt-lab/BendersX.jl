@@ -33,3 +33,10 @@ SLURM launchers in `benchmarks/scripts/` submit one job per instance, read
 the instance list and thread count from the YAML preset, and save a copy of
 the preset and Julia scripts with the job output. Adjust the partition,
 account, wall-clock allocation, and module settings for your cluster.
+
+## Matched DBD paper study
+
+The [DBD study](studies/dbd/README.md) fixes the UFLP and SNIP instance
+populations, method comparisons, and solve budgets. Its SLURM launcher
+snapshots the study YAML, source, and package versions. The standalone
+benchmark presets above remain available for individual runs.
