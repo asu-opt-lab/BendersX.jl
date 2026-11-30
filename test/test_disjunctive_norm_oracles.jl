@@ -543,3 +543,31 @@ end
         @test isfinite(env.obj_value)
     end
 end
+
+@testset "transfer_scaled_linear_rows_and_bounds_with_types!" begin
+    function transferred_status(point::Vector{Float64}; omega0_value::Float64 = 1.0)
+        master = Model()
+        @variable(master, x[1:2] >= 0)
+        @constraint(master, x[1] + x[2] >= 1.0)
+        @constraint(master, x[1] + x[2] <= 1.5)
+        @constraint(master, x[1] - x[2] == 0.0)
+
+        dcglp = Model(optimizer_with_attributes(HiGHS.Optimizer, MOI.Silent() => true))
+        @variable(dcglp, omega0)
+        @variable(dcglp, omega[1:2])
+        @objective(dcglp, Min, 0.0)
+
+        fix(omega0, omega0_value; force = true)
+        fix.(omega, point; force = true)
+
+        BendersX.transfer_scaled_linear_rows_and_bounds_with_types!(master, x, dcglp, omega, omega0)
+        optimize!(dcglp)
+
+        return termination_status(dcglp)
+    end
+
+    @test transferred_status([0.75, 0.75]) == OPTIMAL
+    @test transferred_status([0.2, 0.2]) == INFEASIBLE
+    @test transferred_status([0.2, 0.2]; omega0_value = 0.4) == OPTIMAL
+    @test transferred_status([1.0, 1.0]) == INFEASIBLE
+end

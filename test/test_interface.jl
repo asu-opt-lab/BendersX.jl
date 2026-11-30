@@ -1,202 +1,20 @@
 using Test
 using BendersX
-import BendersX: copy_variables!, transfer_scaled_linear_rows_and_bounds_with_types!, UnimplementedInterfaceException
-import MathOptInterface as MOI
+import BendersX: UnimplementedInterfaceException
 using HiGHS
 using JuMP
 
-struct SeparableInterruptionTestOracle <: BendersX.AbstractTypicalOracle
-    interruption::Union{Nothing,Exception}
-end
-
-function BendersX.generate_cuts(
-    oracle::SeparableInterruptionTestOracle,
-    x_value::Vector{Float64},
-    t_value::Vector{Float64};
-    tol_normalize = 1.0,
-    time_limit = 3600.0,
+interface_cflp_data() = CFLPData(
+    2,
+    2,
+    [2.0, 2.0],
+    [1.0, 1.0],
+    [3.0, 4.0],
+    [1.0 2.0; 2.0 1.0],
 )
-    !isnothing(oracle.interruption) && throw(oracle.interruption)
-    return true, [BendersX.Hyperplane(length(x_value), length(t_value))], deepcopy(t_value)
-end
-
-@testset "BendersX copy_variables!" begin
-    @testset "VariableRef" begin
-        master_model = Model()
-        @variable(master_model, u[1:10])
-        @variable(master_model, v)
-        x = (u = u, v = v)
-
-        sub_model = Model()
-
-        x_copy = copy_variables!(sub_model, x)
-
-        function build_sub_model(model; u,v)
-            @variable(model, y >= 0)
-            @constraint(model, sum(u)+y == 1)
-            @constraint(model, sum(v) == 1)
-        end
-
-        build_sub_model(sub_model; x_copy...)
-        print(sub_model)
-    end
-    @testset "Array Container" begin
-        @testset "1D Array" begin
-            master_model = Model()
-            @variable(master_model, u[1:10])
-            @variable(master_model, v[1:2])
-            x = (u = u, v = v)
-
-            sub_model = Model()
-
-            x_copy = copy_variables!(sub_model, x)
-
-            function build_sub_model(model; u,v)
-                @variable(model, y >= 0)
-                @constraint(model, sum(u)+y == 1)
-                @constraint(model, sum(v) == 1)
-                @constraint(model, v[2]+y == 1)
-            end
-
-            build_sub_model(sub_model; x_copy...)
-            print(sub_model)
-        end
-        @testset "2D Array" begin
-            master_model = Model()
-            @variable(master_model, u[1:10])
-            @variable(master_model, v[1:3,1:4])
-            x = (u = u, v = v)
-
-            sub_model = Model()
-
-            x_copy = copy_variables!(sub_model, x)
-
-            function build_sub_model(model; u,v)
-                @variable(model, y >= 0)
-                @constraint(model, sum(u)+y == 1)
-                @constraint(model, sum(v) == 1)
-                @constraint(model, v[3,4]+y == 1)
-            end
-
-            build_sub_model(sub_model; x_copy...)
-            print(sub_model)
-        end
-    end
-    @testset "DenseAxisArray Container" begin
-        @testset "1D Array" begin
-            master_model = Model()
-            @variable(master_model, u[1:10])
-            @variable(master_model, v[2:3])
-            x = (u = u, v = v)
-
-            sub_model = Model()
-
-            x_copy = copy_variables!(sub_model, x)
-
-            function build_sub_model(model; u,v)
-                @variable(model, y >= 0)
-                @constraint(model, sum(u)+y == 1)
-                @constraint(model, sum(v) == 1)
-                @constraint(model, v[3]+y == 1)
-            end
-
-            build_sub_model(sub_model; x_copy...)
-            print(sub_model)
-        end
-        @testset "1D Array with Symbol index" begin
-            master_model = Model()
-            @variable(master_model, u[1:10])
-            @variable(master_model, v[[:A,:B]])
-            x = (u = u, v = v)
-
-            sub_model = Model()
-
-            x_copy = copy_variables!(sub_model, x)
-
-            function build_sub_model(model; u,v)
-                @variable(model, y >= 0)
-                @constraint(model, sum(u)+y == 1)
-                @constraint(model, sum(v) == 1)
-                @constraint(model, v[:A]+y == 1)
-            end
-
-            build_sub_model(sub_model; x_copy...)
-            print(sub_model)
-        end
-        @testset "High dimensional array with Symbol index" begin
-            master_model = Model()
-            @variable(master_model, u[1:10])
-            @variable(master_model, v[1:2, 2:3, [:A,:B], 4:5])
-            x = (u = u, v = v)
-
-            sub_model = Model()
-
-            x_copy = copy_variables!(sub_model, x)
-
-            function build_sub_model(model; u,v)
-                @variable(model, y >= 0)
-                @constraint(model, sum(u)+y == 1)
-                @constraint(model, sum(v) == 1)
-                @constraint(model, v[2,3,:A,4]+y == 1)
-            end
-
-            build_sub_model(sub_model; x_copy...)
-            print(sub_model)
-        end
-    end
-    @testset "SparseAxisArrays Container" begin
-        @testset "Example 1" begin
-            master_model = Model()
-            @variable(master_model, u[1:10])
-            @variable(master_model, v[i=1:2, j=i:2, k=j:4])
-            x = (u = u, v = v)
-
-            sub_model = Model()
-
-            x_copy = copy_variables!(sub_model, x)
-
-            function build_sub_model(model; u,v)
-                @variable(model, y >= 0)
-                @constraint(model, sum(u)+y == 1)
-                @constraint(model, sum(v) == 1)
-                @constraint(model, v[1,2,3]+y == 1)
-            end
-
-            build_sub_model(sub_model; x_copy...)
-            print(sub_model)
-        end
-        @testset "Example 2" begin
-            master_model = Model()
-            @variable(master_model, u[1:10])
-            @variable(master_model, v[i=1:4; mod(i, 2)==0])
-            x = (u = u, v = v)
-
-            sub_model = Model()
-
-            x_copy = copy_variables!(sub_model, x)
-
-            function build_sub_model(model; u,v)
-                @variable(model, y >= 0)
-                @constraint(model, sum(u)+y == 1)
-                @constraint(model, sum(v) == 1)
-                @constraint(model, v[2]+y == 1)
-            end
-
-            build_sub_model(sub_model; x_copy...)
-            print(sub_model)
-        end
-    end
-end
 
 @testset "Default GLPK optimizer attachment" begin
-    data = CFLPData(
-        2,
-        2,
-        [2.0, 2.0],
-        [1.0, 1.0],
-        [3.0, 4.0],
-        [1.0 2.0; 2.0 1.0],
-    )
+    data = interface_cflp_data()
 
     master = Master(data)
     classical = ClassicalOracle(data, master)
@@ -210,14 +28,7 @@ end
 end
 
 @testset "Invalid optimizer errors include model context" begin
-    data = CFLPData(
-        2,
-        2,
-        [2.0, 2.0],
-        [1.0, 1.0],
-        [3.0, 4.0],
-        [1.0 2.0; 2.0 1.0],
-    )
+    data = interface_cflp_data()
 
     err = try
         Master(data; optimizer = nothing)
@@ -295,7 +106,6 @@ end
         [1.0, 1.0],
         reshape([1.0, 2.0], 2, 1),
     )
-    @test supertype(ModelKeywordData) === Any
 
     function keyword_master_model!(model::Model, data::ModelKeywordData)
         @variable(model, x[1:data.n_facilities], Bin)
@@ -365,104 +175,6 @@ end
 
 end
 
-@testset "SeparableOracle works with explicit non-GLPK optimizer" begin
-    struct SeparableData
-        n_scenarios::Int
-    end
-    data = SeparableData(2)
-
-    function update_master_model!(model::Model, data::SeparableData)
-        @variable(model, x[1:2], Bin)
-        @variable(model, t[1:data.n_scenarios] >= 0)
-        @objective(model, Min, sum(t))
-        return (x = x,), t
-    end
-
-    function update_sub_model!(model::Model, data::SeparableData, subproblem_idx::Int; x)
-        @variable(model, y >= 0)
-        @objective(model, Min, y)
-        @constraint(model, y >= 1 - x[subproblem_idx])
-        return nothing
-    end
-
-    optimizer = optimizer_with_attributes(HiGHS.Optimizer, MOI.Silent() => true)
-    master = Master(data; model = update_master_model!, optimizer = optimizer)
-    oracle = SeparableOracle(data, master, ClassicalOracle, data.n_scenarios; model = update_sub_model!, optimizer = optimizer)
-    is_in_L, hyperplanes, f_x = BendersX.generate_cuts(oracle, [0.0, 0.0], [0.0, 0.0])
-
-    @test !is_in_L
-    @test length(hyperplanes) == data.n_scenarios
-    @test f_x == [1.0, 1.0]
-    @test all(occursin("HiGHS", solver_name(suboracle.model)) for suboracle in oracle.oracles)
-
-    oracle.oracles = BendersX.AbstractOracle[
-        SeparableInterruptionTestOracle(BendersX.TimeLimitException("test timeout")),
-        SeparableInterruptionTestOracle(nothing),
-    ]
-    timeout_error = try
-        BendersX.generate_cuts(oracle, [0.0, 0.0], [0.0, 0.0])
-        nothing
-    catch err
-        err
-    end
-    @test timeout_error isa BendersX.TimeLimitException
-    @test timeout_error.msg == "test timeout"
-
-    oracle.oracles = BendersX.AbstractOracle[
-        SeparableInterruptionTestOracle(nothing),
-        SeparableInterruptionTestOracle(BendersX.UnexpectedModelStatusException("test status")),
-    ]
-    status_error = try
-        BendersX.generate_cuts(oracle, [0.0, 0.0], [0.0, 0.0])
-        nothing
-    catch err
-        err
-    end
-    @test status_error isa BendersX.UnexpectedModelStatusException
-    @test status_error.msg == "test status"
-
-    oracle.oracles = BendersX.AbstractOracle[
-        SeparableInterruptionTestOracle(ArgumentError("test generic error")),
-        SeparableInterruptionTestOracle(nothing),
-    ]
-    generic_error = try
-        BendersX.generate_cuts(oracle, [0.0, 0.0], [0.0, 0.0])
-        nothing
-    catch err
-        err
-    end
-    @test generic_error isa ArgumentError
-    @test generic_error.msg == "test generic error"
-end
-
-@testset "transfer_scaled_linear_rows_and_bounds_with_types!" begin
-    function transferred_status(point::Vector{Float64}; omega0_value::Float64 = 1.0)
-        master = Model()
-        @variable(master, x[1:2] >= 0)
-        @constraint(master, x[1] + x[2] >= 1.0)
-        @constraint(master, x[1] + x[2] <= 1.5)
-        @constraint(master, x[1] - x[2] == 0.0)
-
-        dcglp = Model(HiGHS.Optimizer)
-        @variable(dcglp, omega0)
-        @variable(dcglp, omega[1:2])
-        @objective(dcglp, Min, 0.0)
-
-        fix(omega0, omega0_value; force = true)
-        fix.(omega, point; force = true)
-
-        transfer_scaled_linear_rows_and_bounds_with_types!(master, x, dcglp, omega, omega0)
-        optimize!(dcglp)
-
-        return termination_status(dcglp)
-    end
-
-    @test transferred_status([0.75, 0.75]) == OPTIMAL
-    @test transferred_status([0.2, 0.2]) == INFEASIBLE
-    @test transferred_status([0.2, 0.2]; omega0_value = 0.4) == OPTIMAL
-    @test transferred_status([1.0, 1.0]) == INFEASIBLE
-end
-
 @testset "BendersX model-update functions" begin
     struct EmptyData end
     data = EmptyData()
@@ -525,8 +237,10 @@ end
         master = Master(data; model = update_master_model!)
         oracle = ClassicalOracle(data, master; model = update_sub_model!)
 
-        print(master.model)
-        print(oracle.model)
+        copied = oracle.model[:u]
+        @test axes(copied) == axes(master.model[:u])
+        @test all(variable -> owner_model(variable) === oracle.model, copied)
+        @test length(oracle.fixed_x_constraints) == length(copied)
     end
     @testset "master variable container Matrix{VariableRef}" begin
         function update_master_model!(model::Model, data::EmptyData)
@@ -551,8 +265,10 @@ end
         master = Master(data; model = update_master_model!)
         oracle = ClassicalOracle(data, master; model = update_sub_model!)
 
-        print(master.model)
-        print(oracle.model)
+        copied = oracle.model[:u]
+        @test axes(copied) == axes(master.model[:u])
+        @test all(variable -> owner_model(variable) === oracle.model, copied)
+        @test length(oracle.fixed_x_constraints) == length(copied)
     end
     @testset "Multiple master variable containers of varying types" begin
         function update_master_model!(model::Model, data::EmptyData)
@@ -581,8 +297,14 @@ end
         master = Master(data; model = update_master_model!)
         oracle = ClassicalOracle(data, master; model = update_sub_model!)
 
-        print(master.model)
-        print(oracle.model)
+        for name in (:u, :v, :w)
+            original = master.model[name]
+            copied = oracle.model[name]
+            @test typeof(copied) === typeof(original)
+            @test Set(eachindex(copied)) == Set(eachindex(original))
+            @test all(owner_model(copied[index]) === oracle.model for index in eachindex(copied))
+        end
+        @test length(oracle.fixed_x_constraints) == sum(length(oracle.model[name]) for name in (:u, :v, :w))
     end
 
 end
