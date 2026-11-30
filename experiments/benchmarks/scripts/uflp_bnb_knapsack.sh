@@ -12,13 +12,12 @@ cd "${REPO_ROOT}"
 ROUND_VERSION="uflp_bnb_knapsack"
 ROUND_DESCRIPTION="7 private cores"
 EXPERIMENT_VERSION="4"
-SEED="1"
 HOUR="04"
-TIME_LIMIT=$((10#${HOUR} * 3600))
-EXPERIMENT_DESCRIPTION="gs750c, ${HOUR} hr, seed = ${SEED}, branch_dir = 1"
+EXPERIMENT_DESCRIPTION="${HOUR} hr SLURM allocation"
 
 FILE_NAME="uflp_bnb_knapsack.jl"
-THREADS=7
+RUNNER="experiments/benchmarks/run_benchmark.jl"
+CONFIG="experiments/benchmarks/configs/uflp_bnb_knapsack.yaml"
 
 # Define variables to make the script more readable and maintainable
 OUTPUT_DIR="experiments/${ROUND_VERSION}/${EXPERIMENT_VERSION}"
@@ -30,6 +29,13 @@ if [ -d "${OUTPUT_DIR}" ]; then
 fi
 
 # Create necessary directories
+module load julia
+module load cplex
+plan="$(julia --project=experiments "${RUNNER}" --config "${CONFIG}" --job-plan)"
+IFS=$'\n' read -r -d '' -a job_plan < <(printf '%s\0' "${plan}")
+THREADS="${job_plan[0]}"
+instances=("${job_plan[@]:1}")
+
 mkdir -p "${OUTPUT_DIR}"
 mkdir -p "${ERR_OUT_DIR}"
 
@@ -37,7 +43,10 @@ mkdir -p "${ERR_OUT_DIR}"
 # JOBSCRIPT_DIR="./job_scripts"
 # mkdir -p "${JOBSCRIPT_DIR}"
 
-# Copy src directory to output directory
+# Save the preset and Julia scripts with the job output
+cp "${CONFIG}" "${OUTPUT_DIR}/benchmark.yaml"
+cp "${RUNNER}" "${OUTPUT_DIR}/run_benchmark.jl"
+cp "experiments/benchmarks/solver_defaults.jl" "${OUTPUT_DIR}/solver_defaults.jl"
 cp "experiments/benchmarks/${FILE_NAME}" "${OUTPUT_DIR}/${FILE_NAME}"
 
 # Create experiment metadata markdown file
@@ -50,34 +59,6 @@ cat > "${OUTPUT_DIR}/experiment_metadata.md" << EOF
 - **Experiment Description**: ${EXPERIMENT_DESCRIPTION}
 - **Date**: $(date "+%Y-%m-%d %H:%M:%S")
 EOF
-
-# Define an array of instance names
-instances=(
-
-    # "ga250a-1" "ga250a-2" "ga250a-3" "ga250a-4" "ga250a-5"
-    # "ga250b-1" "ga250b-2" "ga250b-3" "ga250b-4" "ga250b-5"
-    # "ga250c-1" "ga250c-2" "ga250c-3" "ga250c-4" "ga250c-5"
-
-    # "gs250a-1" "gs250a-2" "gs250a-3" "gs250a-4" "gs250a-5"
-    # "gs250b-1" "gs250b-2" "gs250b-3" "gs250b-4" "gs250b-5"
-    # "gs250c-1" "gs250c-2" "gs250c-3" "gs250c-4" "gs250c-5"
-
-    # "ga500a-1" "ga500a-2" "ga500a-3" "ga500a-4" "ga500a-5"
-    # "ga500b-1" "ga500b-2" "ga500b-3" "ga500b-4" "ga500b-5"
-    # "ga500c-1" "ga500c-2" "ga500c-3" "ga500c-4" "ga500c-5"
-
-    # "gs500a-1" "gs500a-2" "gs500a-3" "gs500a-4" "gs500a-5"
-    # "gs500b-1" "gs500b-2" "gs500b-3" "gs500b-4" "gs500b-5"
-    # "gs500c-1" "gs500c-2" "gs500c-3" "gs500c-4" "gs500c-5"
-
-    # "ga750a-1" "ga750a-2" "ga750a-3" "ga750a-4" "ga750a-5"
-    # "ga750b-1" "ga750b-2" "ga750b-3" "ga750b-4" "ga750b-5"
-    # "ga750c-1" "ga750c-2" "ga750c-3" "ga750c-4" "ga750c-5"
-
-    # "gs750a-1" "gs750a-2" "gs750a-3" "gs750a-4" "gs750a-5"
-    # "gs750b-1" "gs750b-2" "gs750b-3" "gs750b-4" "gs750b-5"
-    "gs750c-1" "gs750c-2" "gs750c-3" "gs750c-4" "gs750c-5"
-)
 
 # Loop through the instances and create a job script for each
 for instance in "${instances[@]}"; do
@@ -101,10 +82,10 @@ for instance in "${instances[@]}"; do
     echo "module purge" >> "${JOBSCRIPT_FILE}"
     echo "module load julia" >> "${JOBSCRIPT_FILE}"
     echo "module load cplex" >> "${JOBSCRIPT_FILE}"
-    echo "module load gurobi" >> "${JOBSCRIPT_FILE}"
 
     # Run Julia script with algorithm parameters
-    echo "julia --project=experiments experiments/benchmarks/${FILE_NAME} --instance=${instance} --output_dir=${OUTPUT_DIR} --seed=${SEED} --time_limit=${TIME_LIMIT} --threads=${THREADS}" >> "${JOBSCRIPT_FILE}"
+    printf '%q ' julia --project=experiments "${OUTPUT_DIR}/run_benchmark.jl" --config "${OUTPUT_DIR}/benchmark.yaml" --instance "${instance}" --output_dir "${OUTPUT_DIR}" >> "${JOBSCRIPT_FILE}"
+    printf '\n' >> "${JOBSCRIPT_FILE}"
 
     # Submit job
     sbatch "${JOBSCRIPT_FILE}"

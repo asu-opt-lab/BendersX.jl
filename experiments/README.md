@@ -8,12 +8,28 @@ Install a supported IBM ILOG CPLEX runtime, then run from the repository root.
 
 ```bash
 julia --project=experiments -e 'using Pkg; Pkg.instantiate()'
-julia --project=experiments experiments/benchmarks/uflp_milp.jl --help
-julia --project=experiments experiments/benchmarks/uflp_milp.jl --instance ga250a-1 --output_dir output
+julia --project=experiments experiments/benchmarks/run_benchmark.jl --help
+julia --project=experiments experiments/benchmarks/run_benchmark.jl \
+  --config experiments/benchmarks/configs/uflp_milp.yaml --instance ga250b-1 --output_dir output
 ```
 
-The Julia entry points contain the benchmark-specific model formulations,
-Benders configurations, and result handling. Their command-line options
-select instances and set run parameters. SLURM launchers in
-`benchmarks/scripts/` record study settings and submit jobs. Adjust their
-partition, account, and module settings for your cluster before running them.
+The six presets in `benchmarks/configs/` specify the Julia driver, problem,
+artifact dataset, instance list, solver, seed, time limit in seconds, and
+solver threads.
+The shared runner executes the full instance list unless you pass `--instance`.
+Use `--build_only true` with a MILP or UFLP Benders preset to build without
+solving. Each MILP solve writes a CSV named `<preset name>_<instance>.csv`
+with the effective settings and solver results.
+The existing `cflp_milp.jl` and `uflp_milp.jl` commands still default to their
+original single instances.
+
+The runner supports the `large` and `locssall` datasets for both problem families.
+The knapsack and disjunctive presets also specify their preprocessing limits
+and, where applicable, callback frequency and DCGLP settings. The runner
+logs the effective arguments and calls the corresponding Julia driver.
+The drivers retain their existing direct command-line entry points.
+
+SLURM launchers in `benchmarks/scripts/` submit one job per instance, read
+the instance list and thread count from the YAML preset, and save a copy of
+the preset and Julia scripts with the job output. Adjust the partition,
+account, wall-clock allocation, and module settings for your cluster.

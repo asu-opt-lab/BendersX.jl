@@ -12,13 +12,12 @@ cd "${REPO_ROOT}"
 ROUND_VERSION="cflp_typical_knapsack"
 ROUND_DESCRIPTION="CFLP Benders BnB, typical knapsack oracle, 7 private cores"
 EXPERIMENT_VERSION="1"
-SEED="1"
 HOUR="04"
-TIME_LIMIT=$((10#${HOUR} * 3600))
-EXPERIMENT_DESCRIPTION="${HOUR} hr, seed = ${SEED}"
+EXPERIMENT_DESCRIPTION="${HOUR} hr SLURM allocation"
 
 FILE_NAME="cflp_typical_knapsack.jl"
-THREADS=7
+RUNNER="experiments/benchmarks/run_benchmark.jl"
+CONFIG="experiments/benchmarks/configs/cflp_typical_knapsack.yaml"
 
 # Define variables to make the script more readable and maintainable
 OUTPUT_DIR="experiments/${ROUND_VERSION}/${EXPERIMENT_VERSION}"
@@ -30,10 +29,20 @@ if [ -d "${OUTPUT_DIR}" ]; then
 fi
 
 # Create necessary directories
+module load julia
+module load cplex
+plan="$(julia --project=experiments "${RUNNER}" --config "${CONFIG}" --job-plan)"
+IFS=$'\n' read -r -d '' -a job_plan < <(printf '%s\0' "${plan}")
+THREADS="${job_plan[0]}"
+instances=("${job_plan[@]:1}")
+
 mkdir -p "${OUTPUT_DIR}"
 mkdir -p "${ERR_OUT_DIR}"
 
-# Copy experiment script to output directory
+# Save the preset and Julia scripts with the job output
+cp "${CONFIG}" "${OUTPUT_DIR}/benchmark.yaml"
+cp "${RUNNER}" "${OUTPUT_DIR}/run_benchmark.jl"
+cp "experiments/benchmarks/solver_defaults.jl" "${OUTPUT_DIR}/solver_defaults.jl"
 cp "experiments/benchmarks/${FILE_NAME}" "${OUTPUT_DIR}/${FILE_NAME}"
 
 # Create experiment metadata markdown file
@@ -46,60 +55,6 @@ cat > "${OUTPUT_DIR}/experiment_metadata.md" << EOF
 - **Experiment Description**: ${EXPERIMENT_DESCRIPTION}
 - **Date**: $(date "+%Y-%m-%d %H:%M:%S")
 EOF
-
-# Define an array of instance names
-instances=(
-
-    # "T100x100_3_1" "T100x100_3_2" "T100x100_3_3" "T100x100_3_4" "T100x100_3_5"
-    "T100x100_5_1" "T100x100_5_2" "T100x100_5_3" "T100x100_5_4" "T100x100_5_5"
-    # "T100x100_10_1" "T100x100_10_2" "T100x100_10_3" "T100x100_10_4" "T100x100_10_5"
-
-    # "T200x100_3_1" "T200x100_3_2" "T200x100_3_3" "T200x100_3_4" "T200x100_3_5"
-    # "T200x100_5_1" "T200x100_5_2" "T200x100_5_3" "T200x100_5_4" "T200x100_5_5"
-    # "T200x100_10_1" "T200x100_10_2" "T200x100_10_3" "T200x100_10_4" "T200x100_10_5"
-
-    # "T200x200_3_1" "T200x200_3_2" "T200x200_3_3" "T200x200_3_4" "T200x200_3_5"
-    # "T200x200_5_1" "T200x200_5_2" "T200x200_5_3" "T200x200_5_4" "T200x200_5_5"
-    # "T200x200_10_1" "T200x200_10_2" "T200x200_10_3" "T200x200_10_4" "T200x200_10_5"
-
-    # "T300x300_5_1" "T300x300_5_2" "T300x300_5_3" "T300x300_5_4" "T300x300_5_5"
-    # "T300x300_10_1" "T300x300_10_2" "T300x300_10_3" "T300x300_10_4" "T300x300_10_5"
-    # "T300x300_15_1" "T300x300_15_2" "T300x300_15_3" "T300x300_15_4" "T300x300_15_5"
-    # "T300x300_20_1" "T300x300_20_2" "T300x300_20_3" "T300x300_20_4" "T300x300_20_5"
-
-    # "T500x100_3_1" "T500x100_3_2" "T500x100_3_3" "T500x100_3_4" "T500x100_3_5"
-    # "T500x100_5_1" "T500x100_5_2" "T500x100_5_3" "T500x100_5_4" "T500x100_5_5"
-    # "T500x100_10_1" "T500x100_10_2" "T500x100_10_3" "T500x100_10_4" "T500x100_10_5"
-
-    # "T500x200_3_1" "T500x200_3_2" "T500x200_3_3" "T500x200_3_4" "T500x200_3_5"
-    # "T500x200_5_1" "T500x200_5_2" "T500x200_5_3" "T500x200_5_4" "T500x200_5_5"
-    # "T500x200_10_1" "T500x200_10_2" "T500x200_10_3" "T500x200_10_4" "T500x200_10_5"
-
-    # "T500x500_5_1" "T500x500_5_2" "T500x500_5_3" "T500x500_5_4" "T500x500_5_5"
-    # "T500x500_10_1" "T500x500_10_2" "T500x500_10_3" "T500x500_10_4" "T500x500_10_5"
-    # "T500x500_15_1" "T500x500_15_2" "T500x500_15_3" "T500x500_15_4" "T500x500_15_5"
-    # "T500x500_20_1" "T500x500_20_2" "T500x500_20_3" "T500x500_20_4" "T500x500_20_5"
-
-    # "T700x700_5_1" "T700x700_5_2" "T700x700_5_3" "T700x700_5_4" "T700x700_5_5"
-    # "T700x700_10_1" "T700x700_10_2" "T700x700_10_3" "T700x700_10_4" "T700x700_10_5"
-    # "T700x700_15_1" "T700x700_15_2" "T700x700_15_3" "T700x700_15_4" "T700x700_15_5"
-    # "T700x700_20_1" "T700x700_20_2" "T700x700_20_3" "T700x700_20_4" "T700x700_20_5"
-
-    # "T1000x1000_5_1" "T1000x1000_5_2" "T1000x1000_5_3" "T1000x1000_5_4" "T1000x1000_5_5"
-    # "T1000x1000_10_1" "T1000x1000_10_2" "T1000x1000_10_3" "T1000x1000_10_4" "T1000x1000_10_5"
-    # "T1000x1000_15_1" "T1000x1000_15_2" "T1000x1000_15_3" "T1000x1000_15_4" "T1000x1000_15_5"
-    # "T1000x1000_20_1" "T1000x1000_20_2" "T1000x1000_20_3" "T1000x1000_20_4" "T1000x1000_20_5"
-
-    # "T1500x300_5_1" "T1500x300_5_2" "T1500x300_5_3" "T1500x300_5_4" "T1500x300_5_5"
-    # "T1500x300_10_1" "T1500x300_10_2" "T1500x300_10_3" "T1500x300_10_4" "T1500x300_10_5"
-    # "T1500x300_15_1" "T1500x300_15_2" "T1500x300_15_3" "T1500x300_15_4" "T1500x300_15_5"
-    # "T1500x300_20_1" "T1500x300_20_2" "T1500x300_20_3" "T1500x300_20_4" "T1500x300_20_5"
-
-    # "T1500x600_5_1" "T1500x600_5_2" "T1500x600_5_3" "T1500x600_5_4" "T1500x600_5_5"
-    # "T1500x600_10_1" "T1500x600_10_2" "T1500x600_10_3" "T1500x600_10_4" "T1500x600_10_5"
-    # "T1500x600_15_1" "T1500x600_15_2" "T1500x600_15_3" "T1500x600_15_4" "T1500x600_15_5"
-    # "T1500x600_20_1" "T1500x600_20_2" "T1500x600_20_3" "T1500x600_20_4" "T1500x600_20_5"
-)
 
 # Loop through the instances and create a job script for each
 for instance in "${instances[@]}"; do
@@ -124,10 +79,10 @@ for instance in "${instances[@]}"; do
     echo "module purge" >> "${JOBSCRIPT_FILE}"
     echo "module load julia" >> "${JOBSCRIPT_FILE}"
     echo "module load cplex" >> "${JOBSCRIPT_FILE}"
-    echo "module load gurobi" >> "${JOBSCRIPT_FILE}"
 
     # Run Julia script with algorithm parameters
-    echo "julia --project=experiments experiments/benchmarks/${FILE_NAME} --instance ${instance} --output_dir ${OUTPUT_DIR} --seed ${SEED} --time_limit ${TIME_LIMIT}" >> "${JOBSCRIPT_FILE}"
+    printf '%q ' julia --project=experiments "${OUTPUT_DIR}/run_benchmark.jl" --config "${OUTPUT_DIR}/benchmark.yaml" --instance "${instance}" --output_dir "${OUTPUT_DIR}" >> "${JOBSCRIPT_FILE}"
+    printf '\n' >> "${JOBSCRIPT_FILE}"
 
     # Submit job
     sbatch "${JOBSCRIPT_FILE}"

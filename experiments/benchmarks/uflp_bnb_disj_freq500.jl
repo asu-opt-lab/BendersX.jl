@@ -14,6 +14,11 @@ function parse_commandline()
             help = "UFLP instance name"
             arg_type = String
             default = "ga250a-2"
+        "--dataset"
+            help = "Dataset for the instance (large or locssall)"
+            arg_type = String
+            default = "large"
+            range_tester = value -> value in ("large", "locssall")
         "--seed"
             help = "Random seed"
             arg_type = Int
@@ -26,6 +31,10 @@ function parse_commandline()
             help = "Benders branch-and-bound time limit in seconds"
             arg_type = Float64
             default = 14400.0
+        "--preprocessing_time_limit"
+            help = "Preprocessing time limit in seconds"
+            arg_type = Float64
+            default = 100.0
         "--dcglp_time_limit"
             help = "DCGLP separation time limit in seconds"
             arg_type = Float64
@@ -85,7 +94,7 @@ Random.seed!(seed)
 
 @info "vertical_reverse_polar hard UFL script" instance = instance seed = seed time_limit = time_limit frequency = frequency threads = threads reuse_dcglp = reuse_dcglp strengthened = strengthened lift = lift build_only = build_only
 
-data = read_Simple_data(instance)
+data = args["dataset"] == "large" ? read_Simple_data(instance) : read_uflp_benchmark_data(instance)
 
 function customize_master_knapsack!(model::Model, data::UFLPData)
     optimizer = optimizer_with_attributes(
@@ -167,7 +176,7 @@ preprocessing = LPRelaxationPreprocessing(
     lazy_oracle;
     seq_env_type = BendersSeq,
     param = BendersSeqParam(
-        time_limit = min(100.0, time_limit),
+        time_limit = min(args["preprocessing_time_limit"], time_limit),
         gap_tolerance = 1e-9,
         verbose = true,
     ),

@@ -14,6 +14,11 @@ function parse_commandline()
             help = "Instance name"
             arg_type = String
             default = "T100x100_5_1"
+        "--dataset"
+            help = "Dataset for the instance (large or locssall)"
+            arg_type = String
+            default = "large"
+            range_tester = value -> value in ("large", "locssall")
         "--seed"
             help = "Random seed"
             arg_type = Int
@@ -26,6 +31,11 @@ function parse_commandline()
             help = "Total time limit in seconds"
             arg_type = Float64
             default = 14400.0
+        "--threads"
+            help = "Number of CPLEX threads"
+            arg_type = Int
+            default = 7
+            range_tester = value -> value > 0
         "--preprocessing_time_limit"
             help = "Preprocessing time limit in seconds"
             arg_type = Float64
@@ -39,6 +49,7 @@ args = parse_commandline()
 
 Random.seed!(args["seed"])
 instance = args["instance"]
+threads = args["threads"]
 output_dir = args["output_dir"]
 time_limit = args["time_limit"]
 preprocessing_time_limit = args["preprocessing_time_limit"]
@@ -46,17 +57,19 @@ preprocessing_time_limit = args["preprocessing_time_limit"]
 # -----------------------------------------------------------------------------
 # load problem data
 # -----------------------------------------------------------------------------
-data = read_cfl_file(instance)
+data = args["dataset"] == "large" ? read_cfl_file(instance) : read_cflp_benchmark_data(instance)
 
 # -----------------------------------------------------------------------------
 # master model
 # -----------------------------------------------------------------------------
 master = Master(data; model = update_master_model!, optimizer = mip_optimizer)
+set_optimizer_attribute(master.model, "CPXPARAM_Threads", threads)
 
 # -----------------------------------------------------------------------------
 # typical oracle
 # -----------------------------------------------------------------------------
 typical_oracle = CFLKnapsackOracle(data, master; model = update_sub_model!, optimizer = optimizer)
+set_optimizer_attribute(typical_oracle.model, "CPXPARAM_Threads", threads)
 
 # -----------------------------------------------------------------------------
 # BendersSeqInOut

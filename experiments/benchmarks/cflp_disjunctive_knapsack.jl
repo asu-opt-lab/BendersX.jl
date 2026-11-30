@@ -14,6 +14,11 @@ function parse_commandline()
             help = "Instance name"
             arg_type = String
             default = "T100x100_5_1"
+        "--dataset"
+            help = "Dataset for the instance (large or locssall)"
+            arg_type = String
+            default = "large"
+            range_tester = value -> value in ("large", "locssall")
         "--seed"
             help = "Random seed"
             arg_type = Int
@@ -26,10 +31,24 @@ function parse_commandline()
             help = "Benders branch-and-bound time limit in seconds"
             arg_type = Float64
             default = 200.0
+        "--threads"
+            help = "Number of CPLEX threads"
+            arg_type = Int
+            default = 7
+            range_tester = value -> value > 0
         "--preprocessing_time_limit"
             help = "Preprocessing time limit in seconds"
             arg_type = Float64
             default = 100.0
+        "--dcglp_time_limit"
+            arg_type = Float64
+            default = 1000.0
+        "--dcglp_iter_limit"
+            arg_type = Int
+            default = 250
+        "--dcglp_halt_limit"
+            arg_type = Int
+            default = 3
         "--frequency"
             help = "User callback frequency"
             arg_type = Int
@@ -43,6 +62,7 @@ args = parse_commandline()
 
 Random.seed!(args["seed"])
 instance = args["instance"]
+threads = args["threads"]
 output_dir = args["output_dir"]
 time_limit = args["time_limit"]
 preprocessing_time_limit = args["preprocessing_time_limit"]
@@ -51,7 +71,7 @@ frequency = args["frequency"]
 # -----------------------------------------------------------------------------
 # load problem data
 # -----------------------------------------------------------------------------
-data = read_cfl_file(instance)
+data = args["dataset"] == "large" ? read_cfl_file(instance) : read_cflp_benchmark_data(instance)
 
 # -----------------------------------------------------------------------------
 # load parameters
@@ -64,13 +84,14 @@ benders_param = BendersBnBParam(
 )
 
 dcglp_optimizer = optimizer_with_attributes(CPLEX.Optimizer,
+    "CPXPARAM_Threads" => threads,
     "CPX_PARAM_EPRHS" => 1e-9, "CPX_PARAM_NUMERICALEMPHASIS" => 1,
     "CPX_PARAM_EPOPT" => 1e-9, MOI.Silent() => true)
 dcglp_param = DcglpParam(; optimizer = dcglp_optimizer,
-    time_limit = 1000.0,
+    time_limit = args["dcglp_time_limit"],
     gap_tolerance = 1e-3,
-    halt_limit = 3,
-    iter_limit = 250,
+    halt_limit = args["dcglp_halt_limit"],
+    iter_limit = args["dcglp_iter_limit"],
     verbose = true
 )
 
@@ -87,6 +108,7 @@ oracle_param = SplitOracleParam(; dcglp_param = dcglp_param,
 # master model
 # -----------------------------------------------------------------------------
 master = Master(data; model = update_master_model!, optimizer = mip_optimizer)
+set_optimizer_attribute(master.model, "CPXPARAM_Threads", threads)
 
 # -----------------------------------------------------------------------------
 # typical oracles
@@ -96,6 +118,9 @@ typical_oracles = [
     CFLKnapsackOracle(data, master; model = update_sub_model!, optimizer = optimizer),
     CFLKnapsackOracle(data, master; model = update_sub_model!, optimizer = optimizer)
 ]
+for child in typical_oracles
+    set_optimizer_attribute(child.model, "CPXPARAM_Threads", threads)
+end
 
 # -----------------------------------------------------------------------------
 # disjunctive oracle
@@ -111,6 +136,7 @@ disjunctive_oracle = SplitOracle(
 # Benders preprocessing
 # -----------------------------------------------------------------------------
 lazy_oracle = CFLKnapsackOracle(data, master; model = update_sub_model!, optimizer = optimizer)
+set_optimizer_attribute(lazy_oracle.model, "CPXPARAM_Threads", threads)
 
 preprocessing_seq_type = BendersSeqInOut
 preprocessing_seq_param = BendersSeqInOutParam(

@@ -14,6 +14,11 @@ function parse_commandline()
             help = "Instance name"
             arg_type = String
             default = "ga250a-1"
+        "--dataset"
+            help = "Dataset for the instance (large or locssall)"
+            arg_type = String
+            default = "large"
+            range_tester = value -> value in ("large", "locssall")
         "--seed"
             help = "Random seed"
             arg_type = Int
@@ -58,7 +63,7 @@ build_only = args["build_only"]
 # -----------------------------------------------------------------------------
 # load problem data
 # -----------------------------------------------------------------------------
-data = read_Simple_data(instance)
+data = args["dataset"] == "large" ? read_Simple_data(instance) : read_uflp_benchmark_data(instance)
 
 # -----------------------------------------------------------------------------
 # Customize master model function for knapsack oracle (needs t[1:n_customers])
