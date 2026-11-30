@@ -2,10 +2,8 @@ using Test
 using BendersX
 using JuMP
 using HiGHS
-using MathOptInterface
+import MathOptInterface as MOI
 using SparseArrays
-
-const SO_MOI = MathOptInterface
 
 struct SeparableOracleTestData
     n_scenarios::Int
@@ -13,7 +11,7 @@ struct SeparableOracleTestData
 end
 
 function separable_oracle_optimizer()
-    return optimizer_with_attributes(HiGHS.Optimizer, SO_MOI.Silent() => true)
+    return optimizer_with_attributes(HiGHS.Optimizer, MOI.Silent() => true)
 end
 
 function update_separable_oracle_master!(model::Model, data::SeparableOracleTestData)
@@ -867,7 +865,7 @@ end
         optimize!(extensive)
 
         @test env.termination_status == Optimal()
-        @test termination_status(extensive) == SO_MOI.OPTIMAL
+        @test termination_status(extensive) == MOI.OPTIMAL
         @test isapprox(env.obj_value, objective_value(extensive); atol = 1.0e-5)
     end
 end

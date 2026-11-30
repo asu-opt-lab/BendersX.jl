@@ -13,7 +13,6 @@ const MOI = MathOptInterface
 include("types.jl")
 include("utils/utils.jl")
 include("modules/modules.jl")
-include("artifact_utils.jl")
 include("problems/problems.jl")
 
 # Public API surface is centralized here. Child files may define symbols, but
