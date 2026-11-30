@@ -134,16 +134,15 @@ Run the test suite:
 julia --project=. test/runtests.jl
 ```
 
-The tests include an offline artifact check using a temporary dataset and
-artifact directory. To check that a published dataset resolves on your
-machine and see how to load it, run from the repository root after
-instantiating the package:
-
+The tests check the UFLP and CFLP readers offline using temporary fixtures.
+To check that the published artifacts resolve through the readers' default
+paths, run from the repository root, after running `Pkg.instantiate()`:
 ```bash
 julia --project=. -e 'using BendersX; data = read_uflp_benchmark_data("p1"); @assert data.n_facilities == 10 && data.n_customers == 50; println("UFLP artifact loaded")'
+julia --project=. -e 'using BendersX; data = read_cflp_benchmark_data("p1"); @assert data.n_facilities > 0 && data.n_customers > 0; @assert size(data.costs) == (data.n_facilities, data.n_customers); println("CFLP artifact loaded")'
 ```
 
-Julia uses the cached artifact if available and fetches it on first use.
+Julia uses cached datasets when available and downloads them on first use.
 
 Build the documentation locally:
 

@@ -1,4 +1,4 @@
-# Artifacts.toml - Dataset artifacts for BendersLibrary
+# Artifacts.toml - Dataset artifacts for BendersX
 # These artifacts will be populated after running dev/prepare_artifacts.jl
 # and uploading datasets to GitHub Releases.
 
