@@ -4,7 +4,7 @@ BendersX.jl can be extended with MPI-based distributed execution without modifyi
 
 ## Synchronous MPI separation
 
-[`mpi_benders_synchronous.jl`](https://github.com/asu-opt-lab/BendersX.jl/blob/main/experiments/mpi/mpi_benders_synchronous.jl) demonstrates synchronous distributed separation through a user-defined Oracle.
+[`mpi_benders_synchronous.jl`](https://github.com/asu-opt-lab/BendersX.jl/blob/main/examples/mpi/mpi_benders_synchronous.jl) demonstrates synchronous distributed separation through a user-defined Oracle.
 
 Rank 0 owns the evolving Benders Master and runs a built-in BendersX Environment, such as `BendersSeq`. The MPI Oracle distributes each candidate to the participating MPI ranks, where partitioned `SeparableOracle`s separate their assigned subproblems. Rank 0 waits for all partitions to finish, assembles the results, and returns them through the ordinary `generate_cuts` interface.
 
@@ -12,7 +12,7 @@ The Environment therefore remains unchanged. This example illustrates how distri
 
 ## Asynchronous MPI separation
 
-[`mpi_benders_asynchronous.jl`](https://github.com/asu-opt-lab/BendersX.jl/blob/main/experiments/mpi/mpi_benders_asynchronous.jl) demonstrates asynchronous distributed execution through a user-defined Environment.
+[`mpi_benders_asynchronous.jl`](https://github.com/asu-opt-lab/BendersX.jl/blob/main/examples/mpi/mpi_benders_asynchronous.jl) demonstrates asynchronous distributed execution through a user-defined Environment.
 
 Rank 0 maintains and solves the evolving Master, while worker ranks evaluate partitioned `SeparableOracle`s independently. Worker results are processed as they arrive. Cuts that are violated by the latest Master candidate can be incorporated immediately, and the Master can be reoptimized while other workers are still processing earlier candidates.
 

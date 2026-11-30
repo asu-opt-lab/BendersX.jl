@@ -21,7 +21,7 @@ The **“X”** in BendersX signals extension and exploration: new application d
 > - **Components:** Master · Oracle (cut generator) · Environment (execution controller)
 > - **Architecture:** JuMP-based modeling with a modular, hierarchical algorithmic framework
 > - **Design goal:** Plug-and-play extensibility for rapid prototyping and reproducible experimentation
-> - **Repository layout:** package source in `src/`, docs in `docs/`, and benchmark scripts in `experiments/`
+> - **Repository layout:** package source in `src/`, docs in `docs/`, and benchmark scripts in `experiments/benchmarks/`
 
 ---
 
@@ -111,8 +111,10 @@ This repository contains the package source code, benchmark loaders, documentati
 - `src/utils/utilsArtifact.jl` resolves benchmark datasets declared in `Artifacts.toml`
 - `dev/prepare_artifacts.jl` builds dataset archives for releases
 - `docs/` contains the standalone Documenter site, tutorials, and API pages
-- `experiments/` contains experiment scripts and reference objectives used for benchmarking
-- `test/` contains public API and unit tests
+- `test/unit/` contains unit and public API tests
+- `test/integration/` contains small-instance integration tests with expected objectives in `test/reference_objectives/`
+- `examples/mpi/` demonstrates distributed Benders decomposition
+- `experiments/benchmarks/` contains larger computational benchmarks
 
 ---
 
@@ -131,10 +133,12 @@ This repository contains the package source code, benchmark loaders, documentati
 Run the test suite:
 
 ```bash
-julia --project=. test/runtests.jl
+julia --project=. -e 'using Pkg; Pkg.test()'
 ```
 
-The tests check the UFLP and CFLP readers offline using temporary fixtures.
+See the [integration test setup](test/integration/README.md) for the optional CPLEX environment and artifact-backed tests.
+
+The unit tests check the UFLP and CFLP readers offline using temporary fixtures.
 To check that the published artifacts resolve through the readers' default
 paths, run from the repository root, after running `Pkg.instantiate()`:
 ```bash
@@ -150,7 +154,7 @@ Build the documentation locally:
 julia --project=docs docs/make.jl
 ```
 
-Benchmark and algorithm comparison scripts live under `experiments/`, including sequential, in-out, callback, and disjunctive experiment setups.
+See the [benchmark setup](experiments/README.md) for computational runs.
 
 ---
 
