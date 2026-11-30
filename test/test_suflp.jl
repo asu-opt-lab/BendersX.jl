@@ -2,14 +2,12 @@ using Test
 using BendersX
 using HiGHS
 using JuMP
-using MathOptInterface
-
-const SUFLP_TEST_MOI = MathOptInterface
+import MathOptInterface as MOI
 
 function suflp_test_optimizer()
     return optimizer_with_attributes(
         HiGHS.Optimizer,
-        SUFLP_TEST_MOI.Silent() => true,
+        MOI.Silent() => true,
     )
 end
 
@@ -60,7 +58,7 @@ function solve_suflp_extensive(data::SUFLPData)
         ),
     )
     optimize!(model)
-    @test termination_status(model) == SUFLP_TEST_MOI.OPTIMAL
+    @test termination_status(model) == MOI.OPTIMAL
     return objective_value(model)
 end
 

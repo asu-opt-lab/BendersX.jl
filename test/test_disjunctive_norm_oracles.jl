@@ -2,10 +2,8 @@ using Test
 using BendersX
 using JuMP
 using HiGHS
-using MathOptInterface
+import MathOptInterface as MOI
 using LinearAlgebra
-
-const DNO_MOI = MathOptInterface
 
 struct DisjunctiveNormTestData
     costs::Matrix{Float64}
@@ -23,7 +21,7 @@ struct ExtensionContractNormalization <: BendersX.AbstractNormalization end
 struct MissingContractNormalization <: BendersX.AbstractNormalization end
 
 function disjunctive_norm_optimizer()
-    return optimizer_with_attributes(HiGHS.Optimizer, DNO_MOI.Silent() => true)
+    return optimizer_with_attributes(HiGHS.Optimizer, MOI.Silent() => true)
 end
 
 function disjunctive_norm_data()
@@ -143,7 +141,7 @@ function BendersX.add_normalization_constraint!(
     st::AbstractVector{VariableRef},
 )
     var_vec = [tau; sx; st]
-    @constraint(dcglp, con_extension_norm, var_vec in DNO_MOI.NormInfinityCone(length(var_vec)))
+    @constraint(dcglp, con_extension_norm, var_vec in MOI.NormInfinityCone(length(var_vec)))
 end
 
 function BendersX.update_dcglp_upper_bound_and_gap!(

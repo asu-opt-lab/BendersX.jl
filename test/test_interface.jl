@@ -1,11 +1,9 @@
 using Test
 using BendersX
 import BendersX: copy_variables!, transfer_scaled_linear_rows_and_bounds_with_types!, UnimplementedInterfaceException
-import MathOptInterface
+import MathOptInterface as MOI
 using HiGHS
 using JuMP
-
-const MOI = MathOptInterface
 
 struct SeparableInterruptionTestOracle <: BendersX.AbstractTypicalOracle
     interruption::Union{Nothing,Exception}
