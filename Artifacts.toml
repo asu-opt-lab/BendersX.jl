@@ -1,5 +1,5 @@
 # Artifacts.toml - Dataset artifacts for BendersLibrary
-# These artifacts will be populated after running scripts/prepare_artifacts.jl
+# These artifacts will be populated after running dev/prepare_artifacts.jl
 # and uploading datasets to GitHub Releases.
 
 # CFLP Problem Datasets

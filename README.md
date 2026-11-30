@@ -108,7 +108,8 @@ This repository contains the package source code, benchmark loaders, documentati
 - `src/BendersX.jl` centralizes the package public API and exports
 - `src/modules/` contains masters, environments, oracles, and callback logic
 - `src/problems/` contains benchmark readers, problem models, and specialized problem-specific oracles
-- `src/artifact_utils.jl` and `Artifacts.toml` manage artifact-backed benchmark datasets downloaded on demand
+- `src/utils/utilsArtifact.jl` resolves benchmark datasets declared in `Artifacts.toml`
+- `dev/prepare_artifacts.jl` builds dataset archives for releases
 - `docs/` contains the standalone Documenter site, tutorials, and API pages
 - `experiments/` contains experiment scripts and reference objectives used for benchmarking
 - `test/` contains public API and unit tests
@@ -132,6 +133,17 @@ Run the test suite:
 ```bash
 julia --project=. test/runtests.jl
 ```
+
+The tests include an offline artifact check using a temporary dataset and
+artifact directory. To check that a published dataset resolves on your
+machine and see how to load it, run from the repository root after
+instantiating the package:
+
+```bash
+julia --project=. -e 'using BendersX; data = read_uflp_benchmark_data("p1"); @assert data.n_facilities == 10 && data.n_customers == 50; println("UFLP artifact loaded")'
+```
+
+Julia uses the cached artifact if available and fetches it on first use.
 
 Build the documentation locally:
 
