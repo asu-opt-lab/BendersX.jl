@@ -1,0 +1,51 @@
+seed: 1
+instances: instances.csv
+tuning_frequencies: [1, 250]
+historical_per_family: 6
+
+families:
+  uflp:
+    preprocessing_time_limit: 100
+    normalization: reverse_polar
+    byproduct_fraction: 0.05
+    reuse_dcglp: false
+    lift: false
+  snip:
+    preprocessing_time_limit: 200
+    normalization: infinity_distance
+    byproduct_fraction: 1.0
+    reuse_dcglp: true
+    lift: true
+separation:
+  time_limit: 100
+  iteration_limit: 250
+  halt_limit: 3
+  gap_tolerance: 0.001
+
+# Each entry expands against its named subset. Frequencies are measured in
+# fractional callback opportunities. CBD has no fractional callback.
+stages:
+  tune:
+    time_limit: 3600
+    matrix:
+      - {subset: tuning, method: cbd-f, frequencies: pilot}
+  main:
+    time_limit: 3600
+    matrix:
+      - {subset: all, method: cbd, frequencies: [0]}
+      - {subset: all, method: cbd-f, frequencies: tuned}
+      - {subset: all, method: dbd, frequencies: [250]}
+  controls:
+    time_limit: 3600
+    matrix:
+      - {subset: mechanism, method: dbd-b, frequencies: [250]}
+      - {subset: mechanism, method: root, frequencies: [250]}
+      - {subset: mechanism, method: no-strengthening, frequencies: [250]}
+      - {subset: face, method: opposite-face, frequencies: [250]}
+      - {subset: face, family: uflp, method: root-depth, frequencies: [250]}
+  long:
+    time_limit: 14400
+    matrix:
+      - {subset: difficult, method: cbd, frequencies: [0]}
+      - {subset: difficult, method: cbd-f, frequencies: tuned}
+      - {subset: difficult, method: dbd, frequencies: [250]}

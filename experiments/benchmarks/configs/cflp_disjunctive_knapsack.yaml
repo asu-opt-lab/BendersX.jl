@@ -1,0 +1,20 @@
+name: cflp_disjunctive_knapsack
+driver: cflp_disjunctive_knapsack
+problem: cflp
+dataset: large
+solver: CPLEX
+seed: 1
+time_limit: 14400
+threads: 7
+parameters:
+  preprocessing_time_limit: 100
+  frequency: 250
+  dcglp_time_limit: 1000
+  dcglp_iter_limit: 250
+  dcglp_halt_limit: 3
+instances:
+  - T100x100_5_1
+  - T100x100_5_2
+  - T100x100_5_3
+  - T100x100_5_4
+  - T100x100_5_5

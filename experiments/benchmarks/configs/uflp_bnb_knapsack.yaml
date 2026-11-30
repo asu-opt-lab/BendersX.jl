@@ -1,0 +1,16 @@
+name: uflp_bnb_knapsack
+driver: uflp_bnb_knapsack
+problem: uflp
+dataset: large
+solver: CPLEX
+seed: 1
+time_limit: 14400
+threads: 7
+parameters:
+  preprocessing_time_limit: 100
+instances:
+  - gs750c-1
+  - gs750c-2
+  - gs750c-3
+  - gs750c-4
+  - gs750c-5
