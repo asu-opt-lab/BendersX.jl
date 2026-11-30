@@ -871,3 +871,60 @@ end
         @test isapprox(env.obj_value, objective_value(extensive); atol = 1.0e-5)
     end
 end
+
+struct SeparableInterruptionTestOracle <: BendersX.AbstractTypicalOracle
+    interruption::Union{Nothing,Exception}
+end
+
+function BendersX.generate_cuts(
+    oracle::SeparableInterruptionTestOracle,
+    x_value::Vector{Float64},
+    t_value::Vector{Float64};
+    tol_normalize = 1.0,
+    time_limit = 3600.0,
+)
+    !isnothing(oracle.interruption) && throw(oracle.interruption)
+    return true, [BendersX.Hyperplane(length(x_value), length(t_value))], deepcopy(t_value)
+end
+
+@testset "SeparableOracle works with explicit non-GLPK optimizer" begin
+    struct SeparableData
+        n_scenarios::Int
+    end
+    data = SeparableData(2)
+
+    function update_master_model!(model::Model, data::SeparableData)
+        @variable(model, x[1:2], Bin)
+        @variable(model, t[1:data.n_scenarios] >= 0)
+        @objective(model, Min, sum(t))
+        return (x = x,), t
+    end
+
+    function update_sub_model!(model::Model, data::SeparableData, subproblem_idx::Int; x)
+        @variable(model, y >= 0)
+        @objective(model, Min, y)
+        @constraint(model, y >= 1 - x[subproblem_idx])
+        return nothing
+    end
+
+    optimizer = separable_oracle_optimizer()
+    master = Master(data; model = update_master_model!, optimizer = optimizer)
+    oracle = SeparableOracle(data, master, ClassicalOracle, data.n_scenarios; model = update_sub_model!, optimizer = optimizer)
+    is_in_L, hyperplanes, f_x = BendersX.generate_cuts(oracle, [0.0, 0.0], [0.0, 0.0])
+
+    @test !is_in_L
+    @test length(hyperplanes) == data.n_scenarios
+    @test f_x == [1.0, 1.0]
+    @test all(occursin("HiGHS", solver_name(suboracle.model)) for suboracle in oracle.oracles)
+
+    errors = (
+        (1, BendersX.TimeLimitException("test timeout")),
+        (2, BendersX.UnexpectedModelStatusException("test status")),
+        (1, ArgumentError("test generic error")),
+    )
+    @testset "Propagates $(nameof(typeof(expected_error)))" for (index, expected_error) in errors
+        children = [SeparableInterruptionTestOracle(i == index ? expected_error : nothing) for i in 1:2]
+        interrupted_oracle = SeparableOracle(master, children)
+        @test_throws expected_error BendersX.generate_cuts(interrupted_oracle, [0.0, 0.0], [0.0, 0.0])
+    end
+end
