@@ -1,6 +1,6 @@
 #!/usr/bin/env julia
 # Script to prepare dataset artifacts for BendersX
-# Usage: julia --project=. scripts/prepare_artifacts.jl
+# Usage: julia --project=. dev/prepare_artifacts.jl
 #
 # This script:
 # 1. Creates tar.gz archives of each dataset directory
@@ -13,9 +13,9 @@ using SHA
 using Tar
 using CodecZlib
 
-const PROBLEMS_DIR = joinpath(@__DIR__, "..", "src", "problems")
-const OUTPUT_DIR = joinpath(@__DIR__, "..", "artifacts_output")
-const ARTIFACTS_TOML = joinpath(@__DIR__, "..", "Artifacts.toml")
+const REPO_ROOT = normpath(joinpath(@__DIR__, ".."))
+const PROBLEMS_DIR = joinpath(REPO_ROOT, "src", "problems")
+const OUTPUT_DIR = joinpath(REPO_ROOT, "artifacts_output")
 
 # Dataset definitions: (artifact_name, problem_type, subdirectory)
 const DATASETS = [
