@@ -571,3 +571,47 @@ end
     @test transferred_status([0.2, 0.2]; omega0_value = 0.4) == OPTIMAL
     @test transferred_status([1.0, 1.0]) == INFEASIBLE
 end
+
+struct TrivialSplitTestRule <: BendersX.SplitIndexSelectionRule end
+
+function BendersX.select_disjunctive_inequality(
+    x_value::Vector{Float64}, ::TrivialSplitTestRule; zero_tol = 1.0e-9,
+)
+    # A split of 0 >= 1 or 0 <= 0 forces the first branch weight to zero.
+    return BendersX.spzeros(length(x_value)), 0.0
+end
+
+@testset "SplitOracle with one active disjunct" begin
+    data, master = build_disjunctive_norm_master(; continuous = true)
+    active = ClassicalOracle(
+        data, master; model = update_disjunctive_norm_sub!, optimizer = disjunctive_norm_optimizer(),
+    )
+    # This fixture throws if the inactive branch calls its oracle.
+    oracle = SplitOracle(
+        master, (DcglpInterruptionTestOracle(), active);
+        normalization = LpDistanceNormalization(Inf),
+        param = SplitOracleParam(;
+            split_index_selection_rule = TrivialSplitTestRule(),
+            disjunctive_cut_append_rule = NoDisjunctiveCuts(),
+            add_benders_cuts_to_master = 0,
+            strengthened = false,
+            fallback_to_typical_cuts = false,
+            dcglp_param = disjunctive_norm_dcglp_param(),
+        ),
+    )
+
+    x, t = [0.5, 0.5], [1.75]
+    is_in_L, cuts, _ = BendersX.generate_cuts(oracle, x, t)
+    @test !is_in_L
+    @test value.(oracle.dcglp[:omega_0]) ≈ [0.0, 1.0]
+    @test length(cuts) == 1
+    cut = only(cuts)
+    # Recourse is 6 - 2sum(x). Moving both x coordinates and t by δ
+    # closes the query's recourse deficit of 2.25 at δ = 2.25 / 5.
+    @test BendersX.evaluate_violation(cut, x, t) ≈ 0.45 atol = 1.0e-7
+    for vertex in ([1.0, 0.0], [0.0, 1.0], [1.0, 1.0])
+        @test BendersX.evaluate_violation(cut, vertex, [6.0 - 2.0 * sum(vertex)]) <= 1.0e-7
+    end
+    feasible, _, _ = BendersX.generate_cuts(oracle, x, [4.0])
+    @test feasible
+end
