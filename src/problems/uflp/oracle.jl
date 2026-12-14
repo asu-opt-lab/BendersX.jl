@@ -8,6 +8,8 @@ separation routine used for the uncapacitated facility location problem.
 
 # Fields
 - `slim::Bool`: If `true`, aggregate generated cuts into a single hyperplane.
+  Membership is still checked customerwise because the auxiliary vector has
+  one epigraph coordinate per customer.
 - `add_only_violated_cuts::Bool`: If `true`, skip non-violated per-customer cuts.
 - `rtol::Float64`: Relative tolerance used to decide whether a cut is violated.
 
@@ -37,6 +39,10 @@ Specialized oracle for the uncapacitated facility location problem.
 This oracle exploits the closed-form knapsack structure of the UFLP recourse
 function to generate cuts without solving a generic LP subproblem. It is most
 useful when the master variables correspond to facility-opening decisions.
+Its auxiliary vector is customerwise, so a candidate is in the epigraph only
+when every customer's recourse value is below its corresponding auxiliary
+value. `slim=true` aggregates returned cuts but does not change that membership
+test.
 
 See also: [`SeparableOracle`](@ref), [`ClassicalOracle`](@ref)
 """
@@ -95,8 +101,13 @@ function generate_cuts(oracle::UFLKnapsackOracle, x_value::Vector{Float64}, t_va
 
     customers = findall(x -> x != -1, critical_facility)
 
-    # is_in_L should be determined by the sum of t's, must not individually
-    is_in_L = sum(oracle.obj_values) >= sum(t_value) * (1 + oracle.param.rtol) ? false : true
+    # Membership is customerwise even in slim mode: the DCGLP operates on the
+    # full auxiliary vector and its normalization charges upward movement in
+    # each coordinate. Aggregating the cut pool must not aggregate feasibility.
+    is_in_L = all(
+        oracle.obj_values[j] <= t_value[j] * (1 + oracle.param.rtol)
+        for j in 1:oracle.J
+    )
 
     hyperplanes = Vector{Hyperplane}()
     for j in customers

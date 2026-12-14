@@ -292,7 +292,17 @@ function solve_dcglp!(
             )
             oracle.param.dcglp_param.verbose && print_disjunctive_cut(oracle, cut, x_value, t_value; zero_tol = oracle.param.zero_tol)
             store_dcglp_disjunctive_cut!(oracle, cut, hyperplanes)
-            return false, hyperplanes, fill(Inf, oracle.dim_auxiliary)
+            # The disjunctive cut separates the query but does not provide
+            # recourse values for BendersSeq's upper-bound update. Evaluate the
+            # original query with a typical oracle so that a finite feasible
+            # upper bound is available as well.
+            _, _, recourse_values = generate_cuts(
+                oracle.typical_oracles[1],
+                x_value,
+                t_value;
+                time_limit = get_sec_remaining(log.start_time, time_limit),
+            )
+            return false, hyperplanes, recourse_values
         end
 
         if all(log.iterations[end].is_in_L) # optimal termination with both points in the oracle feasible region

@@ -11,6 +11,7 @@ using BendersX
     include("unit/disjunctive_norm_oracles.jl")
     include("unit/separable_oracle.jl")
     include("unit/suflp.jl")
+    include("unit/geographic_uflp.jl")
     include("unit/scalarize_constraints.jl")
     include("unit/validate_LP.jl")
     include("unit/model_variables.jl")
