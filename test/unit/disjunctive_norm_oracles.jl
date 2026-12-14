@@ -572,15 +572,6 @@ end
     @test transferred_status([1.0, 1.0]) == INFEASIBLE
 end
 
-struct TrivialSplitTestRule <: BendersX.SplitIndexSelectionRule end
-
-function BendersX.select_disjunctive_inequality(
-    x_value::Vector{Float64}, ::TrivialSplitTestRule; zero_tol = 1.0e-9,
-)
-    # A split of 0 >= 1 or 0 <= 0 forces the first branch weight to zero.
-    return BendersX.spzeros(length(x_value)), 0.0
-end
-
 @testset "SplitOracle with one active disjunct" begin
     data, master = build_disjunctive_norm_master(; continuous = true)
     active = ClassicalOracle(
@@ -591,7 +582,7 @@ end
         master, (DcglpInterruptionTestOracle(), active);
         normalization = LpDistanceNormalization(Inf),
         param = SplitOracleParam(;
-            split_index_selection_rule = TrivialSplitTestRule(),
+            split_index_selection_rule = TrivialSplit(),
             disjunctive_cut_append_rule = NoDisjunctiveCuts(),
             add_benders_cuts_to_master = 0,
             strengthened = false,
@@ -614,4 +605,63 @@ end
     end
     feasible, _, _ = BendersX.generate_cuts(oracle, x, [4.0])
     @test feasible
+end
+
+@testset "Graph normalization on a cardinality-constrained vector epigraph" begin
+    data = UFLPData(3, 2, ones(2), zeros(3), [1.0 2.0; 3.0 6.0; 3.0 6.0])
+    master = Master(data; optimizer = disjunctive_norm_optimizer(), model = (model, _) -> begin
+        @variable(model, 0 <= y[1:3] <= 1)
+        @variable(model, theta[1:2] >= 0)
+        @constraint(model, sum(y) == 2)
+        @objective(model, Min, sum(theta))
+        return (; y), theta
+    end)
+    components = [
+        UFLKnapsackOracle(UFLPData(3, 1, [1.0], zeros(3), data.costs[:, j:j]);
+            param = UFLKnapsackOracleParam(slim = true)) for j in 1:2
+    ]
+    typical = SeparableOracle(master, components)
+    param = SplitOracleParam(;
+        split_index_selection_rule = TrivialSplit(),
+        disjunctive_cut_append_rule = NoDisjunctiveCuts(),
+        add_benders_cuts_to_master = 0,
+        strengthened = false,
+        fallback_to_typical_cuts = false,
+        dcglp_param = disjunctive_norm_dcglp_param(),
+    )
+
+    @test_throws ArgumentError GraphNormalization([(1, 2, 0.0)])
+    @test_throws ArgumentError GraphNormalization([(1, 2, 1.0)]; kappa = Inf)
+    @test_throws ArgumentError SplitOracle(master, (typical, typical);
+        normalization = GraphNormalization([(1, 2, 1.0)]), param)
+
+    edges = [(1, 2, 0.5), (2, 3, 0.5)]
+    reversed = [(j, i, distance) for (i, j, distance) in edges]
+    yhat = [0.0, 1.0, 1.0]
+    # A full unit of exchange costs 0.5 and removes six units of recourse
+    # deficit. With kappa = 20, the vertical-only correction costs 6 / 20.
+    for (graph, kappa, expected) in ((edges, 1.0, 0.5), (reversed, 1.0, 0.5), (edges, 20.0, 0.3))
+        oracle = SplitOracle(master, (typical, typical);
+            normalization = GraphNormalization(graph; kappa), param)
+        feasible, cuts, _ = BendersX.generate_cuts(oracle, yhat, [1.0, 2.0])
+        @test !feasible
+        cut = only(cuts)
+        @test BendersX.evaluate_violation(cut, yhat, [1.0, 2.0]) ≈ expected atol = 1.0e-7
+        @test sum(value.(oracle.dcglp[:omega_x][2, :])) ≈ 2.0
+        @test all(abs(cut.a_x[i] - cut.a_x[j]) <= distance + 1.0e-8 for (i, j, distance) in graph)
+        @test all(-1 / kappa - 1.0e-8 <= c <= 1.0e-8 for c in cut.a_t)
+        # The recourse vector is affine on this slice, so its values at the
+        # three vertices and the nonpositive auxiliary slopes certify validity.
+        for y in (yhat, [1.0, 0.0, 1.0], [1.0, 1.0, 0.0])
+            theta = [3.0 - 2.0 * y[1], 6.0 - 4.0 * y[1]]
+            @test BendersX.evaluate_violation(cut, y, theta) <= 1.0e-8
+        end
+        # One customer is overestimated. The remaining deficit still separates.
+        feasible, cuts, _ = BendersX.generate_cuts(oracle, yhat, [1.0, 7.0])
+        @test !feasible
+        @test BendersX.evaluate_violation(only(cuts), yhat, [1.0, 7.0]) ≈
+              min(0.5, 2.0 / kappa) atol = 1.0e-7
+        feasible, _, _ = BendersX.generate_cuts(oracle, yhat, [3.0, 6.0])
+        @test feasible
+    end
 end

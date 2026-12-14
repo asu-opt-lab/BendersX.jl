@@ -267,6 +267,16 @@ struct MostFractional <: SimpleSplit end
 """Select the largest-index fractional master variable."""
 struct LargestFractional <: SimpleSplit end
 
+"""
+    TrivialSplit()
+
+Keep the full continuous master domain on the second branch of a
+[`SplitOracle`](@ref). The first branch has zero weight. Supply the same
+typical oracle in both slots and use `strengthened = false` for convex
+epigraph separation.
+"""
+struct TrivialSplit <: SplitIndexSelectionRule end
+
 # ----------------------------------------------------------------------------
 # Disjunctive-cut inclusion
 # ----------------------------------------------------------------------------

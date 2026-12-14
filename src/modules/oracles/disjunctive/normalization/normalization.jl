@@ -9,6 +9,7 @@ Available normalization schemes include:
 
 - [`LpDistanceNormalization`](@ref): Uses an ``L_p``-distance normalization.
 - [`ReversePolarNormalization`](@ref): Uses a reverse-polar normalization.
+- [`GraphNormalization`](@ref): Uses mass-preserving graph transportation and upward epigraph displacements.
 
 See also: [`SplitOracle`](@ref), [`SplitOracleParam`](@ref)
 """
@@ -73,3 +74,4 @@ end
 
 include("normalizationLpDistance.jl")
 include("normalizationReversePolar.jl")
+include("normalizationGraph.jl")

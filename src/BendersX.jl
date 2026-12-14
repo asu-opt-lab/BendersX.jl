@@ -30,7 +30,7 @@ export BasicOracleParam, ClassicalOracleParam, UnifiedOracleParam, ParetoOracleP
 export SeparableOracleParam, DcglpParam
 export SplitOracleParam
 export LpDistanceNormalization
-export ReversePolarNormalization
+export ReversePolarNormalization, GraphNormalization
 export BendersSeqParam, BendersSeqInOutParam, BendersBnBParam
 export LazyCallback, UserCallback, NoUserCallback, UserCallbackParam
 export LPRelaxationPreprocessing, NoPreprocessing
@@ -38,7 +38,7 @@ export LPRelaxationPreprocessing, NoPreprocessing
 # Common runtime statuses and configuration values
 export TerminationStatus, NotSolved, TimeLimit, Optimal, InfeasibleOrNumericalIssue
 export GBCBoundType, UpperBound, LowerBound, Fixed
-export RandomFractional, MostFractional, LargestFractional
+export RandomFractional, MostFractional, LargestFractional, TrivialSplit
 export NoDisjunctiveCuts, AllDisjunctiveCuts, DisjunctiveCutsSmallerIndices
 
 # Public extension interfaces

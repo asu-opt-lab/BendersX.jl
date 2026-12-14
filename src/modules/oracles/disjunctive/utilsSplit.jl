@@ -29,6 +29,11 @@ function select_disjunctive_inequality(x_value::Vector{Float64}, ::RandomFractio
     return phi, 0.0
 end
 
+function select_disjunctive_inequality(x_value::Vector{Float64}, ::TrivialSplit; zero_tol = 1.0e-9)
+    # 0 >= 1 is empty and 0 <= 0 is redundant.
+    return spzeros(length(x_value)), 0.0
+end
+
 function get_split_index(oracle::SplitOracle)
     oracle.param.split_index_selection_rule isa SimpleSplit ||
         throw(AlgorithmException("get_split_index is only valid for simple split rules."))

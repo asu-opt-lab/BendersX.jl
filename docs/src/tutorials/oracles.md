@@ -252,6 +252,33 @@ maximizing its $\ell_\infty$ distance from the separation point.
 $p \in \{1,2,\infty\}$, while `ReversePolarNormalization(...)` provides
 reverse-polar normalization.
 
+
+For a master with fixed cardinality, `GraphNormalization(edges; kappa=1.0)`
+measures the cost of reaching the epigraph by exchanging mass between linking
+variables and raising auxiliary coordinates. Supply a connected graph as
+`(i, j, length)` tuples in the master's linking-variable order. Lengths must be
+positive. The LP charges the supplied length per unit exchanged and
+`1 / kappa` per unit of auxiliary increase. Larger `kappa` makes auxiliary
+changes cheaper. All contact points stay on the query's cardinality slice.
+
+For convex epigraph separation, pass the same typical oracle in both slots and
+select `TrivialSplit()`. This leaves the full continuous target in one branch.
+A `SeparableOracle` can supply component cuts for a vector of epigraph variables.
+
+```julia
+normalization = GraphNormalization([(1, 2, 0.8), (2, 3, 1.2)]; kappa = 1.0)
+oracle = SplitOracle(
+    master, (typical_oracle, typical_oracle);
+    normalization,
+    param = SplitOracleParam(;
+        split_index_selection_rule = TrivialSplit(),
+        strengthened = false,
+        add_benders_cuts_to_master = 0,
+        disjunctive_cut_append_rule = NoDisjunctiveCuts(),
+    ),
+)
+```
+
 The remaining
 behavior is controlled through `SplitOracleParam`. Key options include:
 - Split selection
