@@ -9,6 +9,7 @@ using BendersX
     include("unit/callback_metadata.jl")
     include("unit/preprocessing.jl")
     include("unit/disjunctive_norm_oracles.jl")
+    include("unit/dcglp_time_limit.jl")
     include("unit/separable_oracle.jl")
     include("unit/suflp.jl")
     include("unit/scalarize_constraints.jl")
