@@ -17,5 +17,6 @@ using BendersX
     include("unit/interface.jl")
     include("unit/unified_oracle.jl")
     include("unit/pareto_oracle.jl")
+    include("unit/oracle_violation_tolerance.jl")
     include("integration/runtests.jl")
 end
