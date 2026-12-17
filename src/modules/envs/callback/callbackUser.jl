@@ -59,6 +59,10 @@ function user_callback(
     status = JuMP.callback_node_status(cb_data, model)
     
     if status == MOI.CALLBACK_NODE_STATUS_FRACTIONAL
+        if log.time_limit_reached
+            callback_terminate(cb_data, model, false)
+            return
+        end
         log.fractional_nodes_since_cut += 1
         
         # Check if we should process this node based on frequency
@@ -82,7 +86,12 @@ function user_callback(
                 
                 # Generate cuts
                 state.oracle_time = @elapsed begin
-                    state.is_in_L, hyperplanes, state.f_x = generate_cuts(callback.oracle, state.values[:x], state.values[:t]; time_limit = get_sec_remaining(log, param))
+                    state.is_in_L, hyperplanes, state.f_x = try
+                        generate_cuts(callback.oracle, state.values[:x], state.values[:t]; time_limit = get_sec_remaining(log, param))
+                    catch e
+                        _terminate_on_time_limit(e, cb_data, model, log, false) || rethrow()
+                        return   # the solver has been told to stop
+                    end
                     cuts = !state.is_in_L ? hyperplanes_to_expression(
                         model,
                         hyperplanes,

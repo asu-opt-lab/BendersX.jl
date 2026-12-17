@@ -7,6 +7,7 @@ using BendersX
     include("unit/solver_extensions.jl")
     include("unit/master_interface.jl")
     include("unit/callback_metadata.jl")
+    include("unit/callback_time_limit.jl")
     include("unit/preprocessing.jl")
     include("unit/disjunctive_norm_oracles.jl")
     include("unit/dcglp_time_limit.jl")
