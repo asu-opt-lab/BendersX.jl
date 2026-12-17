@@ -137,16 +137,22 @@ function update_geographic_uflp_sub_model!(
 end
 
 """
-    GeographicUFLPDualOracle(instance; normalization=:fixed, param=BasicOracleParam(), optimizer=DEFAULT_OPTIMIZER)
+    GeographicUFLPDualOracle(instance; normalization=:fixed, aggregate_original_candidate_cut=false, param=BasicOracleParam(), optimizer=DEFAULT_OPTIMIZER)
 
 Typical Benders oracle using the extended validity representation of the
 all-customer geographic UFLP recourse epigraph. With `normalization=:fixed`,
 it fixes the epigraph coefficient to `-1`, giving the usual dual-based
 classical Benders cut. Passing a [`GraphNormalization`](@ref) imposes its
 facility-slope and epigraph-coefficient bounds in the cut-generating LP.
+The graph normalization bounds each epigraph scale symmetrically by
+`[-1 / kappa, 1 / kappa]`. Epigraph validity separately requires a
+nonnegative scale because the cut coefficient on recourse is its negative.
 The oracle uses one auxiliary variable per customer, matching
 [`UFLKnapsackOracle`](@ref).
 Membership is checked customerwise, consistent with the master epigraph vector.
+With graph normalization, `aggregate_original_candidate_cut=true` also
+returns the average of the Benders cuts violated at the original candidate.
+The additional cut uses the dual solution of the existing recourse LP.
 
 At a common candidate, the fixed-normalization oracle's recourse objective
 matches both the all-customer [`ClassicalOracle`](@ref) and the sum of the
@@ -165,6 +171,7 @@ mutable struct GeographicUFLPDualOracle <: AbstractTypicalOracle
     facility_dual::Matrix{VariableRef}
     epigraph_scale::Vector{VariableRef}
     normalization::Union{Symbol,GraphNormalization}
+    aggregate_original_candidate_cut::Bool
     recourse_model::Model
     recourse_demand_dual::Vector{VariableRef}
     recourse_facility_dual::Matrix{VariableRef}
@@ -173,16 +180,20 @@ mutable struct GeographicUFLPDualOracle <: AbstractTypicalOracle
     function GeographicUFLPDualOracle(
         instance;
         normalization = :fixed,
+        aggregate_original_candidate_cut::Bool = false,
         param::BasicOracleParam = BasicOracleParam(),
         optimizer = DEFAULT_OPTIMIZER,
     )
         data = instance.data
         I, J = data.n_facilities, data.n_customers
+        if aggregate_original_candidate_cut && !(normalization isa GraphNormalization)
+            throw(ArgumentError("aggregate_original_candidate_cut requires GraphNormalization"))
+        end
         model = Model()
         set_optimizer_checked!(model, optimizer, "GeographicUFLPDualOracle")
         @variable(model, demand_dual[1:J])
         @variable(model, facility_dual[1:I, 1:J] <= 0)
-        @variable(model, epigraph_scale[1:J] >= 0)
+        @variable(model, epigraph_scale[1:J])
         @objective(model, Max, sum(demand_dual))
         @constraint(
             model,
@@ -206,7 +217,10 @@ mutable struct GeographicUFLPDualOracle <: AbstractTypicalOracle
                     sum(facility_dual[i, k] for k in 1:J) <= distance,
                 )
             end
-            set_upper_bound.(epigraph_scale, inv(normalization.kappa))
+            scale_limit = inv(normalization.kappa)
+            set_lower_bound.(epigraph_scale, -scale_limit)
+            set_upper_bound.(epigraph_scale, scale_limit)
+            @constraint(model, epigraph_validity, epigraph_scale .>= 0)
         else
             throw(ArgumentError("normalization must be :fixed or a GraphNormalization"))
         end
@@ -232,6 +246,7 @@ mutable struct GeographicUFLPDualOracle <: AbstractTypicalOracle
             Matrix(facility_dual),
             collect(epigraph_scale),
             normalization,
+            aggregate_original_candidate_cut,
             recourse_model,
             collect(recourse_demand_dual),
             Matrix(recourse_facility_dual),
@@ -287,16 +302,28 @@ function generate_cuts(
     intercept = sum(value.(oracle.demand_dual))
     eta = value.(oracle.epigraph_scale)
     cut = Hyperplane(slope, .-eta, Float64(intercept))
+    recourse_demand = value.(oracle.recourse_demand_dual)
+    recourse_facility = value.(oracle.recourse_facility_dual)
     recourse_values = [
-        value(oracle.recourse_demand_dual[j]) +
-        sum(value(oracle.recourse_facility_dual[i, j]) * x_value[i]
-            for i in eachindex(x_value))
-        for j in eachindex(oracle.recourse_demand_dual)
+        recourse_demand[j] + sum(recourse_facility[i, j] * x_value[i] for i in eachindex(x_value))
+        for j in eachindex(recourse_demand)
     ]
     is_in_L = all(
         recourse_values[j] <= t_value[j] * (1 + oracle.param.rtol) +
         oracle.param.atol / tol_normalize
         for j in eachindex(recourse_values)
     )
-    return is_in_L, [cut], recourse_values
+    cuts = [cut]
+    if oracle.aggregate_original_candidate_cut && !is_in_L
+        violated = findall(j -> recourse_values[j] - t_value[j] > oracle.param.zero_tol, eachindex(t_value))
+        if !isempty(violated)
+            count = length(violated)
+            weights = zeros(length(t_value))
+            weights[violated] .= -1 / count
+            aggregate_slope = vec(sum(recourse_facility[:, violated]; dims = 2)) ./ count
+            aggregate_intercept = sum(recourse_demand[violated]) / count
+            push!(cuts, Hyperplane(aggregate_slope, weights, aggregate_intercept))
+        end
+    end
+    return is_in_L, cuts, recourse_values
 end

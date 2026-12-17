@@ -23,7 +23,8 @@ include("problems/problems.jl")
 export Master
 export BendersSeq, BendersSeqInOut, BendersBnB
 export ClassicalOracle, UnifiedOracle, ParetoOracle, SeparableOracle
-export SplitOracle
+export SplitOracle, GraphNormOracle
+export AggregateQueryCutOracle
 export solve!
 
 # User-facing parameter and configuration types

@@ -6,14 +6,14 @@ master's linking variables. Each edge is an `(i, j, length)` tuple with a positi
 finite length. Indices follow [`linking_variables`](@ref). Edge orientation is arbitrary.
 
 The geometric separation LP charges `length` per unit of mass sent along an
-edge in either direction and `1 / kappa` per unit of upward displacement in
-each auxiliary coordinate. Thus the contact point has the same total linking
-mass as the query. The corresponding cut satisfies
-`abs(a[i] - a[j]) <= length` and `-1 / kappa <= c[j] <= 0`.
+edge in either direction and `1 / kappa` per unit of absolute displacement in
+each auxiliary coordinate. The contact point has the same total linking mass
+as the query. The corresponding cut satisfies
+`abs(a[i] - a[j]) <= length` and `abs(c[j]) <= 1 / kappa`.
 
 Use with a master that fixes the sum of its linking variables and a target
 that is an epigraph in its auxiliary variables. For convex epigraph separation,
-use [`TrivialSplit`](@ref) with `strengthened = false` and `lift = false`.
+use [`GraphNormOracle`](@ref).
 """
 struct GraphNormalization <: AbstractNormalization
     edges::Vector{Tuple{Int,Int,Float64}}
@@ -64,10 +64,15 @@ function add_normalization_constraint!(
     sx::AbstractVector{VariableRef},
     st::AbstractVector{VariableRef},
 )
+    return add_graph_normalization_constraints!(normalization, dcglp, tau, sx, st)
+end
+
+function add_graph_normalization_constraints!(normalization, dcglp, tau, sx, st)
     edges = normalization.edges
     check_graph_connectivity(edges, length(sx))
     @variable(dcglp, forward[eachindex(edges)] >= 0)
     @variable(dcglp, backward[eachindex(edges)] >= 0)
+    @variable(dcglp, displacement[eachindex(st)] >= 0)
     flow = [AffExpr(0.0) for _ in sx]
     for (e, (i, j, _)) in enumerate(edges)
         add_to_expression!(flow[i], 1.0, forward[e])
@@ -77,10 +82,11 @@ function add_normalization_constraint!(
     end
     # The base linking equations use contact minus displacement = query.
     @constraint(dcglp, sx .== -flow)
-    @constraint(dcglp, st .>= 0)
+    @constraint(dcglp, displacement .>= st)
+    @constraint(dcglp, displacement .>= -st)
     @constraint(dcglp, tau >=
         sum(edges[e][3] * (forward[e] + backward[e]) for e in eachindex(edges)) +
-        sum(st) / normalization.kappa)
+        sum(displacement) / normalization.kappa)
     return nothing
 end
 
@@ -96,13 +102,14 @@ function update_dcglp_upper_bound_and_gap!(
     normalization::GraphNormalization,
     state::DcglpState,
     log::DcglpLog,
-    ::Vector{Float64},
+    t_value::Vector{Float64},
 )
-    # Keep the LP's transport plan. Raise the auxiliary coordinates of each
-    # branch as required by its recourse estimates, preserving upward displacement.
+    # Keep the transport plan and raise each branch to satisfy its recourse estimates.
     update_upper_bound_and_gap!(state, log, (t1, t2) -> begin
-        correction = sum(max.(0.0, t1 .- state.values[:ω_t][1])) +
-                     sum(max.(0.0, t2 .- state.values[:ω_t][2]))
+        current_t1, current_t2 = state.values[:ω_t]
+        current_t = current_t1 .+ current_t2
+        repaired_t = max.(t1, current_t1) .+ max.(t2, current_t2)
+        correction = sum(abs, repaired_t .- t_value) - sum(abs, current_t .- t_value)
         return state.LB + correction / normalization.kappa
     end)
     return nothing
@@ -116,5 +123,5 @@ function disjunctive_cut_normalization_value(
 )
     slope = maximum(abs(gamma_x[i] - gamma_x[j]) / distance
         for (i, j, distance) in normalization.edges)
-    return max(1.0, slope, normalization.kappa * maximum(-gamma_t))
+    return max(1.0, slope, normalization.kappa * maximum(abs, gamma_t))
 end

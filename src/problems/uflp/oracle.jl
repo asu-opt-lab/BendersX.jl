@@ -124,10 +124,10 @@ function generate_cuts(oracle::UFLKnapsackOracle, x_value::Vector{Float64}, t_va
         push!(hyperplanes, h)
     end
 
-    if is_in_L
-        return !(oracle.param.slim) ? (true, hyperplanes, deepcopy(t_value)) : (true, [aggregate(hyperplanes)], deepcopy(t_value))
+    if oracle.param.slim && !isempty(hyperplanes)
+        hyperplanes = [aggregate(hyperplanes)]
     end
-    return !(oracle.param.slim) ? (false, hyperplanes, deepcopy(oracle.obj_values)) : (false, [aggregate(hyperplanes)], deepcopy(oracle.obj_values))
+    return is_in_L, hyperplanes, deepcopy(is_in_L ? t_value : oracle.obj_values)
 end
 
 function find_critical_item(c::Vector{Float64}, x::Vector{Float64})

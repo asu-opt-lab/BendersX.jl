@@ -2,6 +2,7 @@ using BendersX
 using CPLEX
 using JuMP
 using Printf
+using Random
 import MathOptInterface as MOI
 
 benchmark_optimizer() = optimizer_with_attributes(
@@ -63,39 +64,55 @@ function build_geographic_bnb_oracle(
                 add_only_violated_cuts = true,
             ),
         )
-    elseif method === :dual_graph
-        return GeographicUFLPDualOracle(
+    elseif method in (:dual_graph, :dual_graph_aggregate_query_cut)
+        oracle = GeographicUFLPDualOracle(
             instance;
             normalization = GraphNormalization(instance.graph),
             optimizer = benchmark_optimizer(),
         )
-    elseif method === :split_graph
+        method === :dual_graph && return oracle
+        typical = UFLKnapsackOracle(instance.data;
+            param = UFLKnapsackOracleParam(slim = false, add_only_violated_cuts = true))
+        return AggregateQueryCutOracle(oracle, typical)
+    elseif method in (:split_graph, :split_graph_query_cut, :split_graph_aggregate_query_cut,
+                      :split_graph_most_fractional_aggregate_query_cut, :graph_norm)
+        aggregate_query_cut = method in (
+            :split_graph_aggregate_query_cut, :split_graph_most_fractional_aggregate_query_cut,
+        )
+        add_query_cut = aggregate_query_cut || method === :split_graph_query_cut
         knapsack_oracle = UFLKnapsackOracle(
             instance.data;
             param = UFLKnapsackOracleParam(
                 slim = false,
                 # This filters customer cuts added at each disjunctive point
                 # to those violated there, keeping the DCGLP master smaller.
-                add_only_violated_cuts = only_violated_dcglp,
+                add_only_violated_cuts = only_violated_dcglp || add_query_cut,
             ),
         )
-        return SplitOracle(
+        normalization = GraphNormalization(instance.graph)
+        dcglp_param = DcglpParam(optimizer = benchmark_optimizer(), verbose = dcglp_verbose)
+        if method === :graph_norm
+            return GraphNormOracle(master, knapsack_oracle; normalization, param = dcglp_param)
+        end
+        split_rule = method === :split_graph_most_fractional_aggregate_query_cut ? MostFractional() : TrivialSplit()
+        wrap_query_cut = method === :split_graph_aggregate_query_cut
+        oracle = SplitOracle(
             master,
             (knapsack_oracle, knapsack_oracle);
-            normalization = GraphNormalization(instance.graph),
-            param = SplitOracleParam(
-                dcglp_param = DcglpParam(
-                    optimizer = benchmark_optimizer(),
-                    verbose = dcglp_verbose,
-                ),
-                split_index_selection_rule = TrivialSplit(),
+            normalization,
+            param = SplitOracleParam(;
+                dcglp_param,
+                split_index_selection_rule = split_rule,
                 disjunctive_cut_append_rule = NoDisjunctiveCuts(),
                 add_benders_cuts_to_master = 0,
+                add_original_candidate_cut = add_query_cut && !wrap_query_cut,
+                aggregate_original_candidate_cut = aggregate_query_cut && !wrap_query_cut,
                 strengthened = false,
                 lift = false,
                 fallback_to_typical_cuts = false,
             ),
         )
+        return wrap_query_cut ? AggregateQueryCutOracle(oracle, knapsack_oracle) : oracle
     end
     throw(ArgumentError("unknown geographic B&B method: $method"))
 end
@@ -154,10 +171,10 @@ function solve_geographic_bnb_case(
         user_cuts = only(summary.n_user_cuts),
         callback_calls = length(oracle.cut_counts),
         generated_cuts = sum(oracle.cut_counts),
-        submitted_cuts = sum(
+        submitted_cuts = sum((
             oracle.is_in_L[i] ? 0 : oracle.cut_counts[i]
             for i in eachindex(oracle.cut_counts)
-        ),
+        ); init = 0),
         one_cut_each = all(==(1), oracle.cut_counts),
         converged = env.termination_status == Optimal(),
         wall_seconds,
@@ -223,19 +240,48 @@ function main()
     requested_method = length(ARGS) < 5 ? "all" : ARGS[5]
     dcglp_verbose = length(ARGS) < 6 ? false : parse(Bool, ARGS[6])
     only_violated_dcglp = length(ARGS) < 7 ? false : parse(Bool, ARGS[7])
-    all_methods = (:knapsack_slim, :dual_graph, :split_graph)
-    methods = requested_method == "all" ? all_methods :
+    first_seed = length(ARGS) < 8 ? 1 : parse(Int, ARGS[8])
+    n_customers = length(ARGS) < 9 ? 2 * n_facilities : parse(Int, ARGS[9])
+    n_seeds >= 1 || throw(ArgumentError("the number of seeds must be positive"))
+    first_seed >= 0 || throw(ArgumentError("the first seed must be nonnegative"))
+    n_customers >= 1 || throw(ArgumentError("the number of customers must be positive"))
+    comparison_methods = (:split_graph_aggregate_query_cut,
+        :split_graph_most_fractional_aggregate_query_cut, :knapsack_slim, :dual_graph_aggregate_query_cut)
+    all_methods = (:knapsack_slim, :dual_graph, :split_graph, :graph_norm,
+        :split_graph_query_cut, :split_graph_aggregate_query_cut)
+    supported_methods = (all_methods..., :split_graph_most_fractional_aggregate_query_cut,
+        :dual_graph_aggregate_query_cut)
+    compare = requested_method in ("aggregate_comparison", "aggregate_pair")
+    methods = if requested_method == "aggregate_comparison"
+        comparison_methods
+    elseif requested_method == "aggregate_pair"
+        (:split_graph_aggregate_query_cut, :dual_graph_aggregate_query_cut)
+    elseif requested_method == "all"
+        all_methods
+    else
         (Symbol(requested_method),)
-    all(method -> method in all_methods, methods) ||
-        throw(ArgumentError("method must be all or one of $(all_methods)"))
+    end
+    all(method -> method in supported_methods, methods) ||
+        throw(ArgumentError("method must be all, aggregate_comparison, aggregate_pair, or one of $(supported_methods)"))
+    cut_frequency(method) = compare ?
+        (method === :split_graph_most_fractional_aggregate_query_cut ? 10 : 0) : user_cut_frequency
+    if compare
+        warmup = generate_geographic_uflp(6, 12, 2; seed = 1)
+        for method in methods
+            Random.seed!(1)
+            solve_geographic_bnb_case(
+                warmup, method; time_limit, user_cut_frequency = cut_frequency(method),
+                only_violated_dcglp = true,
+            )
+        end
+    end
     results = NamedTuple[]
 
     println("# SUMMARY: facilities,customers,cardinality,seed,method,status,node_count,obj_bound,obj_val,rel_gap,n_lazy_cuts,n_user_cuts,callback_calls,generated_cuts,submitted_cuts,one_cut_each,wall_s,solver_s,oracle_s")
     println("# CALLBACK: facilities,customers,cardinality,seed,method,callback_id,x,cuts,is_in_L,oracle_s")
     flush(stdout)
-    for seed in 1:n_seeds
+    for seed in first_seed:(first_seed + n_seeds - 1)
         cardinality = max(2, cld(n_facilities, 4))
-        n_customers = 2 * n_facilities
         instance = generate_geographic_uflp(
             n_facilities,
             n_customers,
@@ -244,11 +290,14 @@ function main()
         )
         for method in methods
             GC.gc()
+            if method === :split_graph_most_fractional_aggregate_query_cut
+                Random.seed!(seed)
+            end
             result = solve_geographic_bnb_case(
                 instance,
                 method;
                 time_limit,
-                user_cut_frequency,
+                user_cut_frequency = cut_frequency(method),
                 dcglp_verbose,
                 only_violated_dcglp,
             )
@@ -274,4 +323,4 @@ function main()
     end
 end
 
-main()
+abspath(PROGRAM_FILE) == (@__FILE__) && main()

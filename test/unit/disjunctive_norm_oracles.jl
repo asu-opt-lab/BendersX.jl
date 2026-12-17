@@ -643,11 +643,22 @@ end
     for (graph, kappa, expected) in ((edges, 1.0, 0.5), (reversed, 1.0, 0.5), (edges, 20.0, 0.3))
         oracle = SplitOracle(master, (typical, typical);
             normalization = GraphNormalization(graph; kappa), param)
+        dcglp = oracle.dcglp
+        # Before recourse cuts, the contact coordinate can be negative.
+        BendersX.update_dcglp_for_candidate!(oracle.normalization, dcglp, yhat, [0.0, 0.0])
+        fix(dcglp[:st][1], -1.0)
+        optimize!(dcglp)
+        @test termination_status(dcglp) == OPTIMAL
+        @test objective_value(dcglp) ≈ 1 / kappa atol = 1.0e-7
+        unfix(dcglp[:st][1])
+
         feasible, cuts, _ = BendersX.generate_cuts(oracle, yhat, [1.0, 2.0])
         @test !feasible
         cut = only(cuts)
         @test BendersX.evaluate_violation(cut, yhat, [1.0, 2.0]) ≈ expected atol = 1.0e-7
         @test sum(value.(oracle.dcglp[:omega_x][2, :])) ≈ 2.0
+        @test all(iszero, value.(dcglp[:omega_t][1, :]))
+        split_constraint = dcglp[:con_split_kappa]
         @test all(abs(cut.a_x[i] - cut.a_x[j]) <= distance + 1.0e-8 for (i, j, distance) in graph)
         @test all(-1 / kappa - 1.0e-8 <= c <= 1.0e-8 for c in cut.a_t)
         # The recourse vector is affine on this slice, so its values at the
@@ -659,9 +670,68 @@ end
         # One customer is overestimated. The remaining deficit still separates.
         feasible, cuts, _ = BendersX.generate_cuts(oracle, yhat, [1.0, 7.0])
         @test !feasible
+        @test dcglp[:con_split_kappa] == split_constraint
         @test BendersX.evaluate_violation(only(cuts), yhat, [1.0, 7.0]) ≈
               min(0.5, 2.0 / kappa) atol = 1.0e-7
         feasible, _, _ = BendersX.generate_cuts(oracle, yhat, [3.0, 6.0])
         @test feasible
+
+        # A contact at [3, 6] from [3, 7] costs one unit of downward displacement.
+        BendersX.update_dcglp_for_candidate!(oracle.normalization, dcglp, yhat, [3.0, 7.0])
+        fix.(dcglp[:sx], 0.0)
+        fix.(dcglp[:st], [0.0, -1.0])
+        optimize!(dcglp)
+        @test termination_status(dcglp) == OPTIMAL
+        @test objective_value(dcglp) ≈ 1 / kappa atol = 1.0e-7
+    end
+end
+
+@testset "Graph normalization with two active disjuncts" begin
+    pairs = [(i, j) for i in 1:4 for j in (i + 1):4]
+    costs = fill(2.0, 4, length(pairs))
+    for (k, (i, j)) in enumerate(pairs)
+        costs[[i, j], k] .= 1.0
+    end
+    data = UFLPData(4, length(pairs), ones(length(pairs)), zeros(4), costs)
+    master = Master(data; optimizer = disjunctive_norm_optimizer(), model = (model, _) -> begin
+        @variable(model, 0 <= x[1:4] <= 1)
+        @variable(model, t[1:length(pairs)] >= 1)
+        @constraint(model, sum(x) == 2)
+        @objective(model, Min, sum(t))
+        return (; x), t
+    end)
+    typical = UFLKnapsackOracle(data;
+        param = UFLKnapsackOracleParam(slim = false, add_only_violated_cuts = true))
+    oracle = SplitOracle(
+        master, (typical, typical);
+        normalization = GraphNormalization([(i, j, 1.0) for (i, j) in pairs]),
+        param = SplitOracleParam(;
+            split_index_selection_rule = MostFractional(),
+            disjunctive_cut_append_rule = NoDisjunctiveCuts(),
+            add_benders_cuts_to_master = 0,
+            add_original_candidate_cut = true,
+            strengthened = false,
+            fallback_to_typical_cuts = false,
+            dcglp_param = disjunctive_norm_dcglp_param(),
+        ),
+    )
+
+    x_query = fill(0.5, 4)
+    t_query = ones(length(pairs))
+    @test first(BendersX.generate_cuts(typical, x_query, t_query))
+    feasible, cuts, recourse = BendersX.generate_cuts(oracle, x_query, t_query)
+    @test !feasible
+    @test recourse ≈ t_query
+    @test all(value.(oracle.dcglp[:omega_0]) .> 1.0e-7)
+    cut = only(cuts)
+    # Either branch forces a total recourse excess of at least one above t_query.
+    # Averaging the symmetric points on the two branches attains it at x_query.
+    @test BendersX.evaluate_violation(cut, x_query, t_query) ≈ 1.0 atol = 1.0e-7
+    @test first(BendersX.generate_cuts(oracle, x_query, fill(7 / 6, length(pairs))))
+    for (i, j) in pairs
+        x = zeros(4)
+        x[[i, j]] .= 1.0
+        t = [1 + max(0, 1 - x[k] - x[l]) for (k, l) in pairs]
+        @test BendersX.evaluate_violation(cut, x, t) <= 1.0e-7
     end
 end

@@ -48,9 +48,16 @@ function replace_disjunctive_inequality!(oracle::SplitOracle)
 
     delete_registered_constraints!(dcglp, :con_split_kappa)
     delete_registered_constraints!(dcglp, :con_split_nu)
+    delete_registered_constraints!(dcglp, :con_inactive_graph_branch)
 
     @constraint(dcglp, con_split_kappa, 0 >= dcglp[:omega_0][1] * (phi_0 + 1.0) - phi' * dcglp[:omega_x][1, :])
     @constraint(dcglp, con_split_nu, 0 >= -dcglp[:omega_0][2] * phi_0 + phi' * dcglp[:omega_x][2, :])
+end
+
+function use_active_graph_branch(oracle::SplitOracle)
+    return oracle.normalization isa GraphNormalization &&
+           oracle.param.split_index_selection_rule isa TrivialSplit &&
+           !oracle.param.lift && !oracle.param.strengthened
 end
 
 function retrieve_zero_one(x_value::Vector{Float64}, zero_tol)
@@ -73,6 +80,7 @@ function choose_split_and_update_lifting!(
     oracle::SplitOracle,
     x_value::Vector{Float64},
 )
+    single_branch = use_active_graph_branch(oracle)
     push!(
         oracle.splits,
         select_disjunctive_inequality(
@@ -81,7 +89,16 @@ function choose_split_and_update_lifting!(
             zero_tol = oracle.param.zero_tol,
         ),
     )
+    if single_branch && haskey(oracle.dcglp, :con_inactive_graph_branch)
+        return Int[], Int[]
+    end
     replace_disjunctive_inequality!(oracle)
+    if single_branch
+        # The zero-weight branch only contributes an upward auxiliary ray.
+        # The active epigraph can absorb that ray.
+        dcglp = oracle.dcglp
+        @constraint(dcglp, con_inactive_graph_branch, dcglp[:omega_t][1, :] .== 0)
+    end
 
     zero_indices, one_indices = oracle.param.lift ? retrieve_zero_one(x_value, oracle.param.zero_tol) : (Int[], Int[])
     add_lifting_constraints!(oracle.dcglp, zero_indices, one_indices)

@@ -12,6 +12,11 @@ Parameters controlling [`SplitOracle`](@ref).
 - `disjunctive_cut_append_rule::DisjunctiveCutsAppendRule`: Rule controlling which previously generated disjunctive cuts are included in the DCGLP. See [`DisjunctiveCutsAppendRule`](@ref) for available options.
 - `add_benders_cuts_to_master::Int`: Controls how byproduct Benders cuts are added to the master: unconditionally (`1`), only when violated (`2`), or not at all (`0`).
 - `fraction_of_benders_cuts_to_master::Float64`: Fraction of generated Benders cuts selected for addition to the master. Must lie in `(0, 1]`.
+- `add_original_candidate_cut::Bool`: Source the master Benders cut from the
+  final recourse evaluation at the original candidate.
+- `aggregate_original_candidate_cut::Bool`: When `add_original_candidate_cut`
+  is enabled, average the violated cuts from that evaluation. The default
+  selects the most violated cut.
 - `reuse_dcglp::Bool`: Whether the DCGLP model is reused across oracle evaluations.
 - `strengthened::Bool`: Whether strengthened disjunctive cuts are generated.
 - `lift::Bool`: Whether to apply the lifting procedure for master variables whose candidate values are approximately zero or one.
@@ -26,6 +31,8 @@ Parameters controlling [`SplitOracle`](@ref).
         disjunctive_cut_append_rule = AllDisjunctiveCuts(),
         add_benders_cuts_to_master = 1,
         fraction_of_benders_cuts_to_master = 1.0,
+        add_original_candidate_cut = false,
+        aggregate_original_candidate_cut = false,
         reuse_dcglp = true,
         strengthened = true,
         lift = false,
@@ -41,6 +48,8 @@ mutable struct SplitOracleParam <: AbstractOracleParam
     disjunctive_cut_append_rule::DisjunctiveCutsAppendRule
     add_benders_cuts_to_master::Int
     fraction_of_benders_cuts_to_master::Float64
+    add_original_candidate_cut::Bool
+    aggregate_original_candidate_cut::Bool
     reuse_dcglp::Bool
     strengthened::Bool
     lift::Bool
@@ -53,6 +62,8 @@ mutable struct SplitOracleParam <: AbstractOracleParam
         disjunctive_cut_append_rule::DisjunctiveCutsAppendRule = AllDisjunctiveCuts(),
         add_benders_cuts_to_master::Union{Bool,Int} = 1,
         fraction_of_benders_cuts_to_master::Float64 = 1.0,
+        add_original_candidate_cut::Bool = false,
+        aggregate_original_candidate_cut::Bool = false,
         reuse_dcglp::Bool = true,
         strengthened::Bool = true,
         lift::Bool = false,
@@ -81,6 +92,8 @@ mutable struct SplitOracleParam <: AbstractOracleParam
             disjunctive_cut_append_rule,
             add_benders_cuts_to_master,
             fraction_of_benders_cuts_to_master,
+            add_original_candidate_cut,
+            aggregate_original_candidate_cut,
             reuse_dcglp,
             strengthened,
             lift,

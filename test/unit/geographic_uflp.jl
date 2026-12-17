@@ -46,10 +46,14 @@ end
     for slim in (false, true)
         membership_oracle = UFLKnapsackOracle(
             membership_data;
-            param = UFLKnapsackOracleParam(slim = slim),
+            param = UFLKnapsackOracleParam(slim = slim, add_only_violated_cuts = true),
         )
         is_in_L, _, _ = BendersX.generate_cuts(membership_oracle, [1.0, 0.0], [2.0, 9.5])
         @test !is_in_L # sum(t) exceeds total recourse, but customer 2 violates its epigraph.
+        is_in_L, cuts, _ = BendersX.generate_cuts(membership_oracle, [1.0, 0.0], [2.0, 11.0])
+        @test is_in_L
+        @test cuts == BendersX.Hyperplane[]
+        @test cuts isa Vector{BendersX.Hyperplane}
     end
 
     master = Master(
@@ -146,7 +150,7 @@ end
     )
     knapsack_oracle = UFLKnapsackOracle(
         instance.data;
-        param = UFLKnapsackOracleParam(slim = false),
+        param = UFLKnapsackOracleParam(slim = false, add_only_violated_cuts = true),
     )
     split_oracle = SplitOracle(
         split_master,
@@ -159,7 +163,7 @@ end
             ),
             split_index_selection_rule = TrivialSplit(),
             disjunctive_cut_append_rule = NoDisjunctiveCuts(),
-            add_benders_cuts_to_master = 0,
+            add_original_candidate_cut = true,
             strengthened = false,
             lift = false,
             fallback_to_typical_cuts = false,
@@ -168,7 +172,43 @@ end
     customerwise_dual_oracle = GeographicUFLPDualOracle(
         instance;
         normalization = GraphNormalization(instance.graph),
+        aggregate_original_candidate_cut = true,
         optimizer = geographic_uflp_test_optimizer(),
+    )
+    scale_oracle = GeographicUFLPDualOracle(
+        instance;
+        normalization = GraphNormalization(instance.graph; kappa = 2.0),
+        optimizer = geographic_uflp_test_optimizer(),
+    )
+    @test all(==(-0.5), lower_bound.(scale_oracle.epigraph_scale))
+    @test all(==(0.5), upper_bound.(scale_oracle.epigraph_scale))
+    @constraint(scale_oracle.model, scale_oracle.epigraph_scale[1] == -0.25)
+    optimize!(scale_oracle.model)
+    @test termination_status(scale_oracle.model) == MOI.INFEASIBLE
+    aggregate_param = deepcopy(split_oracle.param)
+    aggregate_param.aggregate_original_candidate_cut = true
+    aggregate_oracle = SplitOracle(
+        split_master, (knapsack_oracle, knapsack_oracle);
+        normalization = GraphNormalization(instance.graph), param = aggregate_param,
+    )
+    wrapper_param = deepcopy(aggregate_param)
+    wrapper_param.add_benders_cuts_to_master = 0
+    wrapper_param.add_original_candidate_cut = false
+    wrapper_param.aggregate_original_candidate_cut = false
+    wrapped_split = AggregateQueryCutOracle(
+        SplitOracle(split_master, (knapsack_oracle, knapsack_oracle);
+            normalization = GraphNormalization(instance.graph), param = wrapper_param),
+        knapsack_oracle,
+    )
+    wrapped_direct = AggregateQueryCutOracle(
+        GeographicUFLPDualOracle(instance; normalization = GraphNormalization(instance.graph),
+            optimizer = geographic_uflp_test_optimizer()),
+        knapsack_oracle,
+    )
+    graph_oracle = GraphNormOracle(
+        split_master, knapsack_oracle;
+        normalization = GraphNormalization(instance.graph),
+        param = DcglpParam(optimizer = geographic_uflp_test_optimizer(), verbose = false),
     )
     for x_query in candidates
         @test sum(x_query) ≈ instance.cardinality
@@ -192,13 +232,62 @@ end
         @test !split_in_epigraph
         @test all(isfinite, split_values)
         @test split_values ≈ q_values atol = 1.0e-7
-        dual_depth = BendersX.evaluate_violation(only(dual_cuts), x_query, t_query)
-        split_depth = BendersX.evaluate_violation(only(split_cuts), x_query, t_query)
+        @test length(dual_cuts) == 2
+        dual_depth = BendersX.evaluate_violation(first(dual_cuts), x_query, t_query)
+        @test BendersX.evaluate_violation(last(dual_cuts), x_query, t_query) ≈ sum(q_values .- t_query) / n_customers atol = 1.0e-7
+        @test BendersX.evaluate_violation(last(dual_cuts), x_query, q_values) ≈ 0.0 atol = 1.0e-7
+        @test length(split_cuts) == 2
+        split_depth = BendersX.evaluate_violation(first(split_cuts), x_query, t_query)
         @test isapprox(dual_depth, split_depth; atol = 1.0e-5, rtol = 1.0e-6)
-        graph_cut = only(dual_cuts)
+        graph_in_epigraph, graph_cuts, graph_values = BendersX.generate_cuts(graph_oracle, x_query, t_query)
+        @test !graph_in_epigraph
+        @test graph_values ≈ q_values atol = 1.0e-7
+        @test BendersX.evaluate_violation(first(graph_cuts), x_query, t_query) ≈ dual_depth atol = 1.0e-5 rtol = 1.0e-6
+        _, typical_cuts, _ = BendersX.generate_cuts(knapsack_oracle, x_query, t_query)
+        @test BendersX.evaluate_violation(last(split_cuts), x_query, t_query) ≈ maximum(
+            h -> BendersX.evaluate_violation(h, x_query, t_query), typical_cuts,
+        ) atol = 1.0e-7
+        @test BendersX.evaluate_violation(last(split_cuts), x_query, q_values) <= 1.0e-7
+        aggregate_in_epigraph, aggregate_cuts, _ = BendersX.generate_cuts(aggregate_oracle, x_query, t_query)
+        @test !aggregate_in_epigraph
+        @test length(aggregate_cuts) == 2
+        @test BendersX.evaluate_violation(first(aggregate_cuts), x_query, t_query) ≈ dual_depth atol = 1.0e-5 rtol = 1.0e-6
+        expected = BendersX.aggregate(filter(
+            h -> BendersX.evaluate_violation(h, x_query, t_query) > aggregate_param.zero_tol, typical_cuts,
+        ))
+        @test last(aggregate_cuts).a_x ≈ expected.a_x
+        @test last(aggregate_cuts).a_t ≈ expected.a_t
+        @test last(aggregate_cuts).a_0 ≈ expected.a_0
+        for wrapped in (wrapped_direct, wrapped_split)
+            member, wrapped_cuts, wrapped_values = BendersX.generate_cuts(wrapped, x_query, t_query)
+            @test !member
+            @test wrapped_values ≈ q_values atol = 1.0e-7
+            @test length(wrapped_cuts) == 2
+            @test BendersX.evaluate_violation(first(wrapped_cuts), x_query, t_query) ≈ dual_depth atol = 1.0e-5 rtol = 1.0e-6
+            @test last(wrapped_cuts).a_x == expected.a_x
+            @test last(wrapped_cuts).a_t == expected.a_t
+            @test last(wrapped_cuts).a_0 == expected.a_0
+        end
+        @test length(graph_cuts) == 2
+        @test BendersX.evaluate_violation(last(graph_cuts), x_query, t_query) ≈ maximum(
+            h -> BendersX.evaluate_violation(h, x_query, t_query), typical_cuts,
+        ) atol = 1.0e-7
+        @test BendersX.evaluate_violation(last(graph_cuts), x_query, q_values) <= 1.0e-7
+        @test first(BendersX.generate_cuts(graph_oracle, x_query, q_values .+ 1.0e-7))
+        graph_cut = first(dual_cuts)
         @test all(-1.0 - 1.0e-7 .<= graph_cut.a_t .<= 1.0e-7)
         for (i, j, distance) in instance.graph
             @test abs(graph_cut.a_x[i] - graph_cut.a_x[j]) <= distance + 1.0e-7
         end
     end
+    x_query = first(candidates)
+    _, _, q_values = BendersX.generate_cuts(knapsack_oracle, x_query, zeros(n_customers))
+    t_query = q_values .+ 1.0
+    t_query[1] = q_values[1] / 2
+    _, mixed_cuts, _ = BendersX.generate_cuts(customerwise_dual_oracle, x_query, t_query)
+    @test length(mixed_cuts) == 2
+    @test last(mixed_cuts).a_t == [-1.0; zeros(n_customers - 1)]
+    feasible, cuts, _ = BendersX.generate_cuts(customerwise_dual_oracle, x_query, q_values .+ 1.0)
+    @test feasible
+    @test length(cuts) == 1
 end

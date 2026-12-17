@@ -27,7 +27,7 @@ function install_disjunctive_cuts!(oracle::AbstractDisjunctiveOracle, cuts::Vect
     isempty(cuts) && return nothing
 
     exprs = AffExpr[]
-    for k in 1:2
+    for k in active_dcglp_branches(dcglp)
         append!(
             exprs,
             hyperplanes_to_expression(

@@ -108,7 +108,7 @@ function transfer_scaled_linear_rows_and_bounds_with_types!(
     x::Vector{VariableRef},
     dcglp::Model,
     omega::Vector{VariableRef},
-    omega0::VariableRef,
+    omega0::Union{VariableRef,Float64},
 )
     pairs_present = JuMP.list_of_constraint_types(master)
     for (F, S) in pairs_present
@@ -246,7 +246,7 @@ function solve_dcglp!(
                     if is_solved_and_feasible(dcglp; allow_local = false, dual = true)
                         read_dcglp_solution!(oracle, state)
                     elseif termination_status(dcglp) == TIME_LIMIT
-                        break
+                        throw(TimeLimitException("SplitOracle: DCGLP master reached its time limit."))
                     else
                         throw(UnexpectedModelStatusException("SplitOracle: DCGLP master terminated with $(termination_status(dcglp))."))
                     end
@@ -269,11 +269,22 @@ function solve_dcglp!(
 
             oracle.param.dcglp_param.verbose && print_iteration_info(state, log)
             check_lb_improvement!(state, log; zero_tol = oracle.param.zero_tol)
+            # Several rounds of branch cuts may be needed before a graph split
+            # separates a query that already belongs to the convex epigraph.
+            if normalization isa GraphNormalization &&
+               !(oracle.param.split_index_selection_rule isa TrivialSplit) &&
+               state.LB < oracle.param.zero_tol &&
+               (!isempty(benders_cuts[1]) || !isempty(benders_cuts[2]))
+                log.consecutive_no_improvement = 0
+            end
             is_terminated(state, log, oracle.param.dcglp_param) && break
 
             cuts_to_add = [benders_cuts[1]; benders_cuts[2]]
             !isempty(cuts_to_add) && add_constraints(dcglp, :con_benders, cuts_to_add)
         end
+
+        get_sec_remaining(log.start_time, time_limit) <= 0.0 &&
+            throw(TimeLimitException("SplitOracle: time limit reached during cut generation."))
 
         if isempty(log.iterations)
             @warn "SplitOracle: DCGLP cutting-plane loop terminated without any iterations."
@@ -282,7 +293,7 @@ function solve_dcglp!(
 
         # If the final DCGLP lower bound is sufficiently positive, construct a disjunctive cut. Otherwise, fallback to a typical oracle.
         current_lb = log.iterations[end].LB
-        if current_lb >= oracle.param.zero_tol && has_duals(dcglp)
+        if current_lb >= oracle.param.zero_tol && result_count(dcglp) > 0 && has_duals(dcglp)
             cut = build_dcglp_disjunctive_cut(
                 normalization,
                 dcglp,
@@ -296,12 +307,23 @@ function solve_dcglp!(
             # recourse values for BendersSeq's upper-bound update. Evaluate the
             # original query with a typical oracle so that a finite feasible
             # upper bound is available as well.
-            _, _, recourse_values = generate_cuts(
-                oracle.typical_oracles[1],
+            weights = log.iterations[end].values[:ω_0]
+            active = weights[1] >= oracle.param.zero_tol ? 1 : 2
+            _, query_cuts, recourse_values = generate_cuts(
+                oracle.typical_oracles[active],
                 x_value,
                 t_value;
                 time_limit = get_sec_remaining(log.start_time, time_limit),
             )
+            if oracle.param.add_original_candidate_cut
+                zero_tol = oracle.param.zero_tol
+                if oracle.param.aggregate_original_candidate_cut
+                    violated_cuts = filter(cut -> evaluate_violation(cut, x_value, t_value) > zero_tol, query_cuts)
+                    isempty(violated_cuts) || push!(hyperplanes, aggregate(violated_cuts))
+                else
+                    append_most_violated_cut!(hyperplanes, query_cuts, x_value, t_value, zero_tol)
+                end
+            end
             return false, hyperplanes, recourse_values
         end
 
@@ -316,11 +338,11 @@ function solve_dcglp!(
 
     catch e
         if e isa UnexpectedModelStatusException
-            @warn "$SplitOracle: DCGLP cutting-plane loop terminated with unexpected dcglp model status"
             if oracle.param.fallback_to_typical_cuts
-                @warn "$SplitOracle: fallback to typical oracle due to DCGLP error"
+                @warn "$(e.msg) Falling back to the typical oracle."
                 return generate_cuts(oracle.typical_oracles[1], x_value, t_value; time_limit = get_sec_remaining(log.start_time, time_limit))
             end
+            rethrow()
         else
             rethrow()
         end
@@ -329,16 +351,27 @@ end
 
 function read_dcglp_solution!(oracle::SplitOracle, state::DcglpState)
     dcglp = oracle.dcglp
-    for i in 1:2
+    branches = active_dcglp_branches(dcglp)
+    if first(branches) == 2
+        state.values[:ω_x][1] = Float64[]
+        state.values[:ω_t][1] = zeros(size(dcglp[:omega_t], 2))
+        state.values[:ω_0][1] = 0.0
+        state.is_in_L[1] = true
+    end
+    for i in branches
         state.values[:ω_x][i] = value.(dcglp[:omega_x][i, :])
         state.values[:ω_t][i] = value.(dcglp[:omega_t][i, :])
         state.values[:ω_0][i] = value(dcglp[:omega_0][i])
     end
     tau_value = value(dcglp[:tau])
     state.values[:tau] = tau_value
-    state.values[:sx] = value.(dcglp[:sx])
+    if first(branches) == 1
+        state.values[:sx] = value.(dcglp[:sx])
+    end
     state.LB = tau_value
 end
+
+active_dcglp_branches(dcglp::Model) = haskey(dcglp, :con_inactive_graph_branch) ? (2:2) : (1:2)
 
 """
     collect_dcglp_benders_cuts!(
@@ -368,7 +401,8 @@ function collect_dcglp_benders_cuts!(
     time_limit::Float64,
 )
     dcglp = oracle.dcglp
-    for i in 1:2
+    branches = active_dcglp_branches(dcglp)
+    for i in branches
         state.oracle_times[i] = @elapsed begin
             if state.values[:ω_0][i] >= oracle.param.zero_tol
                 t_prime = state.values[:ω_t][i] ./ state.values[:ω_0][i]
@@ -383,7 +417,7 @@ function collect_dcglp_benders_cuts!(
                 state.f_x[i][oracle.auxiliary_indices] = local_f_x
 
                 if !state.is_in_L[i]
-                    for k in 1:2
+                    for k in branches
                         append!(
                             benders_cuts[i],
                             hyperplanes_to_expression(
@@ -413,7 +447,8 @@ function append_selected_benders_cuts_to_master!(
     x_value::Vector{Float64},
     t_value::Vector{Float64},
 )
-    oracle.param.add_benders_cuts_to_master == 0 && return nothing
+    (oracle.param.add_original_candidate_cut || oracle.param.add_benders_cuts_to_master == 0) &&
+        return nothing
 
     add_violated = oracle.param.add_benders_cuts_to_master == 2
     append!(
