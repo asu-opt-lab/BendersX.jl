@@ -12,6 +12,9 @@ Build the DCGLP used by [`SplitOracle`](@ref).
 The method first constructs the common global-auxiliary DCGLP formulation
 through `build_dcglp_base`, then adds the normalization constraint defined by
 `normalization`. `dim_t` is the master's complete auxiliary dimension.
+Graph normalization keeps the master's explicit zero lower bounds on
+auxiliary coordinates. Graph-normalized `TrivialSplit` skips the transfer
+of linking rows and bounds.
 
 Returns the constructed JuMP model.
 """
@@ -22,7 +25,12 @@ function build_dcglp(
     ;
     dim_t::Int,
 )
-    dcglp, tau, sx, st = build_dcglp_base(master, param; dim_t = dim_t)
+    transfer_auxiliary_nonnegativity = normalization isa GraphNormalization
+    transfer_master_constraints = !(transfer_auxiliary_nonnegativity &&
+                                    param.split_index_selection_rule isa TrivialSplit)
+    dcglp, tau, sx, st = build_dcglp_base(
+        master, param; dim_t, transfer_master_constraints, transfer_auxiliary_nonnegativity,
+    )
 
     add_normalization_constraint!(normalization, master, dcglp, tau, sx, st)
 
@@ -33,14 +41,17 @@ end
     build_dcglp_base(
         master::AbstractMaster,
         param::SplitOracleParam,
-        ; dim_t,
+        ; dim_t, transfer_master_constraints = true, transfer_auxiliary_nonnegativity = false,
     )
 
 Build the common DCGLP formulation shared by all normalization schemes.
 
-The method creates global auxiliary variables for the two sides of the split,
-transfers supported linear constraints and bounds from the master problem, and
-introduces the variables `tau`, `sx`, and `st` used by the normalization.
+The method creates global auxiliary variables for the two sides of the split
+and introduces the variables `tau`, `sx`, and `st` used by the normalization.
+When `transfer_master_constraints` is enabled, it also copies supported
+linear constraints and bounds on the master linking variables.
+`transfer_auxiliary_nonnegativity` copies explicit zero lower bounds on
+the master auxiliary variables into each branch.
 
 Normalization-specific constraints are not added by this method.
 
@@ -54,9 +65,10 @@ function build_dcglp_base(
     param::SplitOracleParam,
     ;
     dim_t::Int,
+    transfer_master_constraints::Bool = true,
+    transfer_auxiliary_nonnegativity::Bool = false,
 )
     dim_t > 0 || throw(ArgumentError("build_dcglp_base: `dim_t` must be positive."))
-    source_model = master_model(master)
     linking_vars = linking_variables(master)
     num_linking_vars = length(linking_vars)
 
@@ -66,20 +78,31 @@ function build_dcglp_base(
     @variable(dcglp, omega_x[1:2, 1:num_linking_vars])
     @variable(dcglp, omega_t[1:2, 1:dim_t])
 
-    @constraint(dcglp, [i in 1:2], omega_t[i, :] .>= -1.0e6 .* omega_0[i])
+    auxiliary_lower_bounds = fill(-1.0e6, dim_t)
+    if transfer_auxiliary_nonnegativity
+        for (j, t) in enumerate(auxiliary_variables(master))
+            if has_lower_bound(t) && iszero(lower_bound(t))
+                auxiliary_lower_bounds[j] = 0.0
+            end
+        end
+    end
+    @constraint(dcglp, [i in 1:2], omega_t[i, :] .>= auxiliary_lower_bounds .* omega_0[i])
     @constraint(dcglp, coneta[i in 1:2, j in 1:num_linking_vars], 0 >= -omega_0[i] + omega_x[i, j])
     @constraint(dcglp, condelta[i in 1:2, j in 1:num_linking_vars], 0 >= -omega_x[i, j])
 
     @constraint(dcglp, con0, omega_0[1] + omega_0[2] == 1)
 
-    for i in 1:2
-        transfer_scaled_linear_rows_and_bounds_with_types!(
-            source_model,
-            linking_vars,
-            dcglp,
-            omega_x[i, :],
-            omega_0[i],
-        )
+    if transfer_master_constraints
+        source_model = master_model(master)
+        for i in 1:2
+            transfer_scaled_linear_rows_and_bounds_with_types!(
+                source_model,
+                linking_vars,
+                dcglp,
+                omega_x[i, :],
+                omega_0[i],
+            )
+        end
     end
 
     @variable(dcglp, tau)
@@ -108,7 +131,7 @@ function transfer_scaled_linear_rows_and_bounds_with_types!(
     x::Vector{VariableRef},
     dcglp::Model,
     omega::Vector{VariableRef},
-    omega0::Union{VariableRef,Float64},
+    omega0::VariableRef,
 )
     pairs_present = JuMP.list_of_constraint_types(master)
     for (F, S) in pairs_present
@@ -309,21 +332,12 @@ function solve_dcglp!(
             # upper bound is available as well.
             weights = log.iterations[end].values[:ω_0]
             active = weights[1] >= oracle.param.zero_tol ? 1 : 2
-            _, query_cuts, recourse_values = generate_cuts(
+            _, _, recourse_values = generate_cuts(
                 oracle.typical_oracles[active],
                 x_value,
                 t_value;
                 time_limit = get_sec_remaining(log.start_time, time_limit),
             )
-            if oracle.param.add_original_candidate_cut
-                zero_tol = oracle.param.zero_tol
-                if oracle.param.aggregate_original_candidate_cut
-                    violated_cuts = filter(cut -> evaluate_violation(cut, x_value, t_value) > zero_tol, query_cuts)
-                    isempty(violated_cuts) || push!(hyperplanes, aggregate(violated_cuts))
-                else
-                    append_most_violated_cut!(hyperplanes, query_cuts, x_value, t_value, zero_tol)
-                end
-            end
             return false, hyperplanes, recourse_values
         end
 
@@ -447,8 +461,7 @@ function append_selected_benders_cuts_to_master!(
     x_value::Vector{Float64},
     t_value::Vector{Float64},
 )
-    (oracle.param.add_original_candidate_cut || oracle.param.add_benders_cuts_to_master == 0) &&
-        return nothing
+    oracle.param.add_benders_cuts_to_master == 0 && return nothing
 
     add_violated = oracle.param.add_benders_cuts_to_master == 2
     append!(

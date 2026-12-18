@@ -6,14 +6,14 @@ master's linking variables. Each edge is an `(i, j, length)` tuple with a positi
 finite length. Indices follow [`linking_variables`](@ref). Edge orientation is arbitrary.
 
 The geometric separation LP charges `length` per unit of mass sent along an
-edge in either direction and `1 / kappa` per unit of absolute displacement in
+edge in either direction and `1 / kappa` per unit of upward displacement in
 each auxiliary coordinate. The contact point has the same total linking mass
 as the query. The corresponding cut satisfies
-`abs(a[i] - a[j]) <= length` and `abs(c[j]) <= 1 / kappa`.
+`abs(a[i] - a[j]) <= length` and `-1 / kappa <= c[j] <= 0` for an epigraph.
 
 Use with a master that fixes the sum of its linking variables and a target
 that is an epigraph in its auxiliary variables. For convex epigraph separation,
-use [`GraphNormOracle`](@ref).
+use [`TrivialSplit`](@ref) with [`SplitOracle`](@ref).
 """
 struct GraphNormalization <: AbstractNormalization
     edges::Vector{Tuple{Int,Int,Float64}}
@@ -72,7 +72,6 @@ function add_graph_normalization_constraints!(normalization, dcglp, tau, sx, st)
     check_graph_connectivity(edges, length(sx))
     @variable(dcglp, forward[eachindex(edges)] >= 0)
     @variable(dcglp, backward[eachindex(edges)] >= 0)
-    @variable(dcglp, displacement[eachindex(st)] >= 0)
     flow = [AffExpr(0.0) for _ in sx]
     for (e, (i, j, _)) in enumerate(edges)
         add_to_expression!(flow[i], 1.0, forward[e])
@@ -82,11 +81,10 @@ function add_graph_normalization_constraints!(normalization, dcglp, tau, sx, st)
     end
     # The base linking equations use contact minus displacement = query.
     @constraint(dcglp, sx .== -flow)
-    @constraint(dcglp, displacement .>= st)
-    @constraint(dcglp, displacement .>= -st)
+    @constraint(dcglp, st .>= 0)
     @constraint(dcglp, tau >=
         sum(edges[e][3] * (forward[e] + backward[e]) for e in eachindex(edges)) +
-        sum(displacement) / normalization.kappa)
+        sum(st) / normalization.kappa)
     return nothing
 end
 
@@ -102,14 +100,12 @@ function update_dcglp_upper_bound_and_gap!(
     normalization::GraphNormalization,
     state::DcglpState,
     log::DcglpLog,
-    t_value::Vector{Float64},
+    ::Vector{Float64},
 )
     # Keep the transport plan and raise each branch to satisfy its recourse estimates.
     update_upper_bound_and_gap!(state, log, (t1, t2) -> begin
         current_t1, current_t2 = state.values[:ω_t]
-        current_t = current_t1 .+ current_t2
-        repaired_t = max.(t1, current_t1) .+ max.(t2, current_t2)
-        correction = sum(abs, repaired_t .- t_value) - sum(abs, current_t .- t_value)
+        correction = sum(max.(t1 .- current_t1, 0.0)) + sum(max.(t2 .- current_t2, 0.0))
         return state.LB + correction / normalization.kappa
     end)
     return nothing

@@ -255,21 +255,11 @@ reverse-polar normalization.
 
 For a master with fixed cardinality, `GraphNormalization(edges; kappa=1.0)`
 measures the cost of reaching the epigraph by exchanging mass between linking
-variables and moving auxiliary coordinates in either direction. Supply a
-connected graph as `(i, j, length)` tuples in the master's linking-variable
-order. Lengths must be positive. The LP charges the supplied length per unit
-exchanged and `1 / kappa` per unit of absolute auxiliary displacement. Larger
-`kappa` makes auxiliary changes cheaper. Contact points stay on the query's
-cardinality slice. For an upward-closed epigraph, any contact coordinate below
-the query can be raised to it while preserving feasibility and reducing the
-displacement cost.
-
-For convex epigraph separation with one continuous target, use
-`GraphNormOracle(master, typical_oracle; normalization)`. It maintains one
-graph-distance LP and adds each supporting cut once per separation iteration.
-A `SeparableOracle` can supply component cuts for a vector of epigraph
-variables. To use the split interface for the same target, pass the same
-typical oracle in both slots and select `TrivialSplit()`.
+variables and raising auxiliary coordinates. Supply a connected graph as
+`(i, j, length)` tuples in the master's linking-variable order. The LP charges
+the edge length per unit exchanged and `1 / kappa` per unit of upward
+auxiliary displacement. For convex epigraph separation, pass the same typical
+oracle in both slots and select `TrivialSplit()`.
 
 ```julia
 normalization = GraphNormalization([(1, 2, 0.8), (2, 3, 1.2)]; kappa = 1.0)

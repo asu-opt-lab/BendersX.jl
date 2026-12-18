@@ -200,18 +200,12 @@ end
 
 Check whether the sequential Benders loop should terminate.
 
-The loop terminates when the current candidate solution is in the oracle
-feasible region, the current optimality gap is within `param.gap_tolerance`,
-or the iteration count reaches `param.iter_limit`.
+The loop terminates when the current candidate solution is in the oracle feasible region or when the current optimality gap is within `param.gap_tolerance`.
 
 Time-limit handling is performed by the surrounding solve loop.
 
 Returns `true` if the loop should terminate and `false` otherwise.
 """
 function is_terminated(state::BendersSeqState, log::BendersSeqLog, param::BendersSeqParam)
-    return (
-        state.is_in_L ||
-        state.gap <= param.gap_tolerance ||
-        log.n_iter >= param.iter_limit
-    )
+    return state.is_in_L || state.gap <= param.gap_tolerance
 end

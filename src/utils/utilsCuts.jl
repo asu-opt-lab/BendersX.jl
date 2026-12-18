@@ -101,10 +101,3 @@ end
 function hyperplanes_to_expression(model::Model, hyperplanes::Vector{Hyperplane}, x_var::Vector{VariableRef}, t_var::Vector{VariableRef})
     return @expression(model, [j in 1:length(hyperplanes)], hyperplanes[j].a_0 + hyperplanes[j].a_x' * x_var + hyperplanes[j].a_t' * t_var)
 end
-
-function append_most_violated_cut!(cuts, candidates, x_value, t_value, zero_tol)
-    isempty(candidates) && return nothing
-    violation, index = findmax(cut -> evaluate_violation(cut, x_value, t_value), candidates)
-    violation > zero_tol && push!(cuts, candidates[index])
-    return nothing
-end

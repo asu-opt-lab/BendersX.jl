@@ -6,7 +6,7 @@ using BendersX
         :Master,
         :BendersSeq, :BendersSeqInOut, :BendersBnB,
         :ClassicalOracle, :UnifiedOracle, :ParetoOracle, :SeparableOracle,
-        :SplitOracle, :GraphNormOracle, :AggregateQueryCutOracle,
+        :SplitOracle, :AggregateQueryCutOracle,
         :solve!,
         :BasicOracleParam, :ClassicalOracleParam, :UnifiedOracleParam, :ParetoOracleParam,
         :SeparableOracleParam, :DcglpParam,

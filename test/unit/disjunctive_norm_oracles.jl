@@ -607,6 +607,14 @@ end
     @test feasible
 end
 
+function has_scaled_cardinality_row(dcglp, branch, cardinality)
+    return any(all_constraints(dcglp, AffExpr, MOI.EqualTo{Float64})) do row
+        normalized_rhs(row) == 0 &&
+            normalized_coefficient(row, dcglp[:omega_0][branch]) == -cardinality &&
+            all(x -> normalized_coefficient(row, x) == 1, dcglp[:omega_x][branch, :])
+    end
+end
+
 @testset "Graph normalization on a cardinality-constrained vector epigraph" begin
     data = UFLPData(3, 2, ones(2), zeros(3), [1.0 2.0; 3.0 6.0; 3.0 6.0])
     master = Master(data; optimizer = disjunctive_norm_optimizer(), model = (model, _) -> begin
@@ -644,12 +652,12 @@ end
         oracle = SplitOracle(master, (typical, typical);
             normalization = GraphNormalization(graph; kappa), param)
         dcglp = oracle.dcglp
-        # Before recourse cuts, the contact coordinate can be negative.
-        BendersX.update_dcglp_for_candidate!(oracle.normalization, dcglp, yhat, [0.0, 0.0])
-        fix(dcglp[:st][1], -1.0)
+        @test !any(branch -> has_scaled_cardinality_row(dcglp, branch, 2), 1:2)
+        # The master's zero lower bound applies even before recourse cuts.
+        BendersX.update_dcglp_for_candidate!(oracle.normalization, dcglp, yhat, [-1.0, 0.0])
+        fix(dcglp[:st][1], 0.0)
         optimize!(dcglp)
-        @test termination_status(dcglp) == OPTIMAL
-        @test objective_value(dcglp) ≈ 1 / kappa atol = 1.0e-7
+        @test termination_status(dcglp) == MOI.INFEASIBLE
         unfix(dcglp[:st][1])
 
         feasible, cuts, _ = BendersX.generate_cuts(oracle, yhat, [1.0, 2.0])
@@ -676,10 +684,13 @@ end
         feasible, _, _ = BendersX.generate_cuts(oracle, yhat, [3.0, 6.0])
         @test feasible
 
-        # A contact at [3, 6] from [3, 7] costs one unit of downward displacement.
+        # A contact at [3, 6] from [3, 7] requires forbidden downward displacement.
         BendersX.update_dcglp_for_candidate!(oracle.normalization, dcglp, yhat, [3.0, 7.0])
         fix.(dcglp[:sx], 0.0)
         fix.(dcglp[:st], [0.0, -1.0])
+        optimize!(dcglp)
+        @test termination_status(dcglp) == MOI.INFEASIBLE
+        fix.(dcglp[:st], [0.0, 1.0])
         optimize!(dcglp)
         @test termination_status(dcglp) == OPTIMAL
         @test objective_value(dcglp) ≈ 1 / kappa atol = 1.0e-7
@@ -695,7 +706,7 @@ end
     data = UFLPData(4, length(pairs), ones(length(pairs)), zeros(4), costs)
     master = Master(data; optimizer = disjunctive_norm_optimizer(), model = (model, _) -> begin
         @variable(model, 0 <= x[1:4] <= 1)
-        @variable(model, t[1:length(pairs)] >= 1)
+        @variable(model, t[1:length(pairs)] >= 0)
         @constraint(model, sum(x) == 2)
         @objective(model, Min, sum(t))
         return (; x), t
@@ -709,7 +720,6 @@ end
             split_index_selection_rule = MostFractional(),
             disjunctive_cut_append_rule = NoDisjunctiveCuts(),
             add_benders_cuts_to_master = 0,
-            add_original_candidate_cut = true,
             strengthened = false,
             fallback_to_typical_cuts = false,
             dcglp_param = disjunctive_norm_dcglp_param(),
@@ -717,7 +727,16 @@ end
     )
 
     x_query = fill(0.5, 4)
+    @test all(branch -> has_scaled_cardinality_row(oracle.dcglp, branch, 2), 1:2)
     t_query = ones(length(pairs))
+    dcglp = oracle.dcglp
+    BendersX.update_dcglp_for_candidate!(oracle.normalization, dcglp, x_query, t_query)
+    for branch in 1:2
+        fix(dcglp[:omega_t][branch, 1], -1.0)
+        optimize!(dcglp)
+        @test termination_status(dcglp) == MOI.INFEASIBLE
+        unfix(dcglp[:omega_t][branch, 1])
+    end
     @test first(BendersX.generate_cuts(typical, x_query, t_query))
     feasible, cuts, recourse = BendersX.generate_cuts(oracle, x_query, t_query)
     @test !feasible

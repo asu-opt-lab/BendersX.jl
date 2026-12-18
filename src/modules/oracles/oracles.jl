@@ -92,5 +92,4 @@ end
 include("oracleTypical.jl")
 include("oracleDisjunctive.jl")
 include("oracleSeparable.jl")
-include("oracleGraphNorm.jl")
 include("oracleAggregateQueryCut.jl")

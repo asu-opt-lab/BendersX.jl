@@ -15,9 +15,9 @@ function BendersX.generate_cuts(oracle::CountedUFLP, x::Vector{Float64}, t::Vect
     return BendersX.generate_cuts(oracle.inner, x, t; kwargs...)
 end
 
-customer_oracle(instance) = CountedUFLP(
+customer_oracle(instance; slim = false) = CountedUFLP(
     UFLKnapsackOracle(instance.data;
-        param = UFLKnapsackOracleParam(slim = false, add_only_violated_cuts = true)),
+        param = UFLKnapsackOracleParam(; slim, add_only_violated_cuts = true)),
     0,
 )
 
@@ -55,19 +55,6 @@ struct DirectDisjunctiveReference <: BendersX.AbstractOracle
     model::Model
     typical::CountedUFLP
     normalization::GraphNormalization
-end
-
-# Let CPLEX stop the master normally at its deadline so it preserves its
-# incumbent and bound. An in-progress callback may finish just after the cap.
-struct MasterTimedOracle{T <: BendersX.AbstractOracle} <: BendersX.AbstractOracle
-    inner::T
-end
-
-function BendersX.generate_cuts(
-    oracle::MasterTimedOracle, x::Vector{Float64}, t::Vector{Float64};
-    tol_normalize = 1.0, time_limit = 3600.0,
-)
-    return BendersX.generate_cuts(oracle.inner, x, t; tol_normalize, time_limit = max(1.0, time_limit))
 end
 
 function BendersX.generate_cuts(
@@ -147,11 +134,11 @@ function count_lp_solves!(model)
     return count
 end
 
-function measure_fixed(io, query_io, instance, seed, limit; record = true)
+function measure_fixed(io, query_io, instance, seed, limit; record = true, slim_knapsack = false)
     master = make_master(instance)
     normalization = GraphNormalization(instance.graph)
     tracked = map(GRAPH_METHODS) do method
-        typical = customer_oracle(instance)
+        typical = customer_oracle(instance; slim = slim_knapsack && method === :knapsack)
         setup_seconds = @elapsed oracle = comparison_oracle(instance, master, method, normalization, typical)
         model = separation_model(oracle)
         recourse = recourse_model(oracle)
@@ -209,66 +196,3 @@ function measure_fixed(io, query_io, instance, seed, limit; record = true)
         end
     end
 end
-
-function measure_bnb(io, instance, seed, method, limit, root_only; record = true)
-    Random.seed!(seed)
-    master = make_master(instance)
-    model = BendersX.master_model(master)
-    if root_only
-        set_optimizer_attribute(model, "CPXPARAM_MIP_Limits_Nodes", 0)
-    end
-    typical = customer_oracle(instance)
-    normalization = GraphNormalization(instance.graph)
-    setup_seconds = @elapsed inner = comparison_oracle(instance, master, method, normalization, typical)
-    counter = CountedBendersOracle(MasterTimedOracle(inner),
-        Int[], Vector{Float64}[], Bool[], Float64[], false)
-    env = BendersBnB(master; lazy_callback = LazyCallback(counter),
-        user_callback = UserCallback(counter; param = UserCallbackParam(frequency = 10)),
-        param = BendersBnBParam(time_limit = limit, gap_tolerance = 1e-6, verbose = false))
-    wall_seconds = @elapsed summary = solve!(env)
-    if record
-        submitted = sum((counter.cut_counts[i] for i in eachindex(counter.cut_counts) if !counter.is_in_L[i]); init = 0)
-        incumbent = has_values(model) ? objective_value(model) : Inf
-        println(io, join((instance.data.n_facilities, instance.data.n_customers, seed, method,
-            root_only ? :root : :full, termination_status(model), root_only ? :root_probe : env.termination_status,
-            only(summary.obj_bound), incumbent, only(summary.rel_gap), only(summary.node_count),
-            submitted, length(counter.cut_counts), typical.calls, sum(counter.oracle_seconds),
-            wall_seconds, setup_seconds), ','))
-        flush(io)
-    end
-end
-
-function graph_comparison_main()
-    length(ARGS) == 4 || error("usage: geographic_graph_comparison.jl facilities seeds seconds output_directory")
-    sizes = parse.(Int, split(ARGS[1], ','))
-    seeds = parse.(Int, split(ARGS[2], ','))
-    limit = parse(Float64, ARGS[3])
-    output = mkpath(ARGS[4])
-    small = generate_geographic_uflp(6, 12, 2; seed = 0)
-    measure_fixed(devnull, devnull, small, 0, limit; record = false)
-    for method in GRAPH_METHODS, root_only in (true, false)
-        measure_bnb(devnull, small, 0, method, limit, root_only; record = false)
-    end
-    open(joinpath(output, "queries.csv"), "w") do queries
-        open(joinpath(output, "fixed_queries.csv"), "w") do fixed
-            open(joinpath(output, "branch_and_cut.csv"), "w") do bnb
-                println(queries, "facilities,customers,seed,query,split_index,x,t")
-                println(fixed, "facilities,customers,seed,query,split_index,method,in_target,raw_violation,normalized_violation,reference_depth,depth_shortfall,seconds,base_calls,lp_solves,variables,rows_including_bounds,recourse_lp_solves,recourse_variables,recourse_rows_including_bounds,setup_seconds")
-                println(bnb, "facilities,customers,seed,method,scope,solver_status,benders_status,bound,objective,gap,nodes,submitted_cuts,callbacks,base_calls,separation_seconds,wall_seconds,setup_seconds")
-                for n in sizes, seed in seeds
-                    instance = generate_geographic_uflp(n, 2 * n, max(2, cld(n, 4)); seed)
-                    measure_fixed(fixed, queries, instance, seed, limit)
-                    flush(fixed)
-                    flush(queries)
-                    println("Fixed queries completed for ", n, " facilities and seed ", seed)
-                    flush(stdout)
-                    for method in GRAPH_METHODS, root_only in (true, false)
-                        measure_bnb(bnb, instance, seed, method, limit, root_only)
-                    end
-                end
-            end
-        end
-    end
-end
-
-abspath(PROGRAM_FILE) == (@__FILE__) && graph_comparison_main()

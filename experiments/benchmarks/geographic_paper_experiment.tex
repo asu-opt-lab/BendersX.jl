@@ -1,0 +1,118 @@
+% Replacement text from Section 7.1.3 onward in Split_Benders_Decomposition-42.pdf.
+\subsubsection{Compared methods}
+
+We compare four cut generators in a common branch-and-cut implementation.
+\begin{enumerate}
+\item \textbf{KN} submits the average of the customer Benders cuts violated at the candidate.
+\item \textbf{G-Direct} also computes a graph-normalized cut from an explicit dual assignment LP. A separate recourse LP supplies customer costs for the membership test.
+\item \textbf{G-Oracle} computes the additional graph-normalized cut by refinement with the same customer knapsack oracle. The implementation uses a trivial split, fixes one branch inactive, and refines the other.
+\item \textbf{G-Split} uses the same refinement routine, with a binary split on the facility coordinate closest to $1/2$ among fractional coordinates. In branch-and-cut, it uses G-Oracle at integer candidates.
+\end{enumerate}
+The graph methods use a common wrapper to construct the violated-customer aggregate at the original candidate when their primary oracle reports separation. Each graph method can submit a graph cut and an aggregate cut in that call. KN generates only its primary aggregate. The wrapper filters individual cuts at a violation tolerance of $10^{-9}$ before averaging. Averaging instead of summing the same customer cuts scales the inequality by a positive constant.
+
+The refinement LPs use the upward-only epigraph displacement in (DCGP-G).
+
+The explicit assignment dual in G-Direct has no separate facility upper-bound rows. At a query in $X_h$, the graph flow preserves total mass, and an exact contact can be chosen in the facility box. To see this, decompose a transport plan into paths from facilities with $x_i<\hat x_i$ to facilities with $x_i>\hat x_i$. At a destination with $x_i>1$, cancel incoming path flow totaling $x_i-1$. The cancelled mass stays at the sources, where openings increase at most to $\hat x_i\le1$. The destination can still support every original assignment because each customer assigns at most one unit there. This operation preserves recourse feasibility and weakly reduces transportation cost.
+
+For G-Oracle, the initial LP includes the base facility box constraints and the master's explicit zero lower bounds on customer costs. Its graph displacement enforces total facility mass $h$, so the master cardinality row is omitted from the active branch. G-Split imposes the facility box and cardinality constraints in both branches. Both branches start with $q^r_{t,j}\ge0$ for every customer. Valid customer inequalities then refine each branch. At scale zero the initial bounds already imply $q^r_x=0$ and $q^r_t\ge0$. The code skips rescaled queries for weights below $10^{-9}$. This threshold implements exact recession acceptance at zero and a numerical shortcut for positive weights below the tolerance.
+
+The refinement methods retain customer inequalities across calls and share new customer inequalities across active branches. They use a relative gap tolerance of $10^{-5}$, a limit of 250 iterations, and a stopping rule based on three consecutive insufficient lower-bound improvements. During G-Split refinement at near-zero depth, the code resets the no-improvement counter when it finds additional customer cuts. The remaining solve time can also limit refinement. The fixed-query diagnostic below uses a tighter gap tolerance of $10^{-8}$ and a no-improvement limit of 250.
+
+\subsection{Experimental design and performance measures}
+
+Facility and customer locations are sampled uniformly in the unit square. The assignment coefficient $c_{ij}$ is Euclidean distance multiplied by the demand of customer $j$. Customer demands and facility opening costs are sampled uniformly from $[1,10]$ and $[0.1,1]$, respectively. The normalization graph contains every pair of facilities, weighted by Euclidean distance, and $\kappa=1$. We use $h=\lceil |I|/4\rceil$. Each run starts with an identical master for its instance, including $\mathbf{1}^\top x=h$ and $t_j\ge0$ for every customer.
+We use profiles $(|I|,|J|)=(30,60),(30,120),(40,80)$ with seeds 2 and 3. Each profile is generated afresh with its own dimensions. Comparisons across profiles describe size effects across these instances.
+
+\paragraph{Shared queries.}
+On each instance we evaluate a uniform fractional opening vector at half and at all of its recourse value, a seeded mixture of two binary opening vectors at $90\%$ of its recourse value, and a binary opening vector at half of its recourse value. We evaluate the primary separation methods without the supplemental aggregate wrapper. G-Direct supplies the base-target reference depth. An expanded assignment LP with both branches and the same split supplies the split-target reference depth. We report attained normalized violation, which can differ from the reference if refinement terminates early. KN's aggregate is rescaled for analysis by dividing its violation by
+\[
+ \max\left\{\max_{\{i,\ell\}\in E}
+ \frac{|\alpha_{x,i}-\alpha_{x,\ell}|}{\ell_{i\ell}},
+ \ \kappa\max_j w_j\right\},
+\]
+where its facility coefficients are $\alpha_x$ and its customer coefficients are $-w$. This diagnostic leaves the submitted KN inequality as generated.
+
+\paragraph{Branch-and-cut.}
+All methods use integer lazy callbacks. The G-Split configuration uses G-Oracle at integer lazy callbacks and split refinement at every tenth fractional user-cut callback opportunity. That counter advances on fractional callback events. The comparison therefore includes the effect of fractional separation as well as the change in target. Runs use Julia 1.11.4 and one CPLEX 22.1.1 thread on an x86-64 macOS host, a 120-second time limit, a relative MIP gap tolerance of $10^{-6}$, and LP feasibility and optimality tolerances of $10^{-9}$. We warm up the oracles on a separate small instance. The main table reports optimal solves, summed submitted cuts, solver-reported branch-and-bound nodes, and completed oracle callbacks. Wall and oracle times are arithmetic means over all runs in a cell, including time-limited runs. Oracle time includes supplemental separation. Wall time covers the solve after construction of the master and oracles. LP formulation sizes count variables and rows, including variable bounds.
+
+\subsection{Results}
+
+\paragraph{Separation at shared queries.}
+Table~\ref{tab:geographic-fixed} isolates cut generation from search. Over the 24 queries, G-Oracle agrees with G-Direct to within $3\times10^{-13}$ in absolute depth, and G-Split agrees with the explicit split LP to within $3.1\times10^{-13}$. G-Split exceeds the base depth on eight queries at a threshold of $10^{-8}$, including all six uniform boundary queries. This is an example of separation from the split hull when the candidate belongs to the base epigraph. KN has much smaller graph-normalized violations, but its closed-form aggregate takes less than 0.12~ms on average for each profile.
+
+G-Oracle uses several LP solves per query, yet its mean oracle time is lower than G-Direct's on each profile. At 30/120, the times are 12.8 and 89.5~ms, respectively. At that profile the G-Oracle LP has 1,323 variables and at most 2,028 rows, compared with 3,840 variables and 8,430 rows in the direct separation LP. G-Direct also solves a recourse LP with 3,720 variables and 7,200 rows, and its time in the table includes that solve. G-Split requires more oracle time than G-Oracle, but it is faster than the explicit split reference on every profile.
+\begin{table}[tbp]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\caption{Fixed-query comparison. Profiles are facilities/customers. Each row summarizes eight queries (four per seed). Violation, time, separation LP solves, and knapsack calls are means. LP size gives peak variables and rows across the eight calls and excludes the separate recourse LP of G-Direct. Split LP is the explicit two-branch reference.}
+\label{tab:geographic-fixed}
+\begin{tabular}{llrrrrrr}
+\hline
+Profile & Method & Violation & ms & LPs & Calls & Vars. & Rows \\
+\hline
+30/60 & KN & 0.25 & 0.1 & 0.0 & 1.0 & 0 & 0 \\
+ & G-Direct & 9.19 & 34.8 & 1.0 & 0.0 & 1{,}920 & 4{,}650 \\
+ & G-Oracle & 9.19 & 6.0 & 2.9 & 3.6 & 1{,}143 & 1{,}520 \\
+ & G-Split & 9.19 & 20.3 & 3.8 & 6.5 & 1{,}143 & 1{,}846 \\
+ & Split LP & 9.19 & 115.6 & 1.0 & 1.0 & 4{,}743 & 8{,}618 \\
+30/120 & KN & 0.27 & 0.1 & 0.0 & 1.0 & 0 & 0 \\
+ & G-Direct & 21.11 & 89.5 & 1.0 & 0.0 & 3{,}840 & 8{,}430 \\
+ & G-Oracle & 21.11 & 12.8 & 4.0 & 4.8 & 1{,}323 & 2{,}028 \\
+ & G-Split & 21.12 & 50.4 & 4.4 & 7.4 & 1{,}323 & 2{,}620 \\
+ & Split LP & 21.12 & 265.9 & 1.0 & 1.0 & 8{,}523 & 16{,}178 \\
+40/80 & KN & 0.24 & 0.1 & 0.0 & 1.0 & 0 & 0 \\
+ & G-Direct & 11.86 & 88.6 & 1.0 & 0.0 & 3{,}360 & 8{,}200 \\
+ & G-Oracle & 11.86 & 9.5 & 3.2 & 4.0 & 1{,}923 & 2{,}446 \\
+ & G-Split & 11.86 & 40.4 & 3.9 & 6.2 & 1{,}923 & 2{,}828 \\
+ & Split LP & 11.86 & 239.9 & 1.0 & 1.0 & 8{,}323 & 15{,}088 \\
+\hline
+\end{tabular}
+\end{table}
+
+\paragraph{End-to-end performance.}
+Table~\ref{tab:geographic-bnb} summarizes the runs. The methods agree on the objective within solver tolerance wherever they prove optimality on the same instance. G-Oracle and G-Split each solve all six instances, while G-Direct solves five and KN solves three. G-Split has the lowest mean wall time on all three profiles (3.64, 52.78, and 13.48~s, respectively). It visits fewer nodes than G-Oracle on every profile. At 30/120, it submits more cuts and spends more time in the oracle, while completing the overall solve faster.
+
+Table~\ref{tab:geographic-timeout} lists the four time-limited runs. On 30/120 with seed~2, both refinement methods certify an objective of 90.8763, while KN and G-Direct finish with gaps of 8.48\% and 2.74\%, respectively. On seed~3 of the same profile and seed~2 of 40/80, KN finds the incumbent certified by the graph methods, with gaps of 3.57\% and 2.20\% at the cap. With two seeds per profile, these results describe the tested instances. The comparison of G-Oracle and G-Split measures the addition of scheduled fractional split separation to the same integer separation routine.
+\begin{table}[tbp]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\caption{Branch-and-cut results from two seeds per profile (facilities/customers). Counts are totals. Oracle and wall time are means in seconds over both seeds.}
+\label{tab:geographic-bnb}
+\begin{tabular}{llrrrrrr}
+\hline
+Profile & Method & Optimal & Cuts & Nodes & Callbacks & Oracle & Wall \\
+\hline
+30/60 & KN & 2/2 & 2{,}923 & 13{,}207 & 2{,}942 & 0.08 & 17.69 \\
+ & G-Direct & 2/2 & 2{,}656 & 2{,}049 & 1{,}349 & 11.50 & 18.61 \\
+ & G-Oracle & 2/2 & 2{,}490 & 2{,}060 & 1{,}265 & 1.37 & 7.44 \\
+ & G-Split & 2/2 & 1{,}718 & 825 & 873 & 1.57 & 3.64 \\
+30/120 & KN & 0/2 & 6{,}545 & 8{,}692 & 6{,}563 & 0.47 & 120.00 \\
+ & G-Direct & 1/2 & 3{,}907 & 1{,}627 & 1{,}970 & 45.82 & 85.71 \\
+ & G-Oracle & 2/2 & 4{,}592 & 5{,}834 & 2{,}313 & 5.94 & 69.36 \\
+ & G-Split & 2/2 & 5{,}062 & 1{,}134 & 2{,}551 & 8.38 & 52.78 \\
+40/80 & KN & 1/2 & 3{,}922 & 23{,}048 & 3{,}941 & 0.17 & 83.18 \\
+ & G-Direct & 2/2 & 3{,}418 & 3{,}280 & 1{,}726 & 36.89 & 58.30 \\
+ & G-Oracle & 2/2 & 4{,}362 & 4{,}397 & 2{,}202 & 4.15 & 35.30 \\
+ & G-Split & 2/2 & 3{,}134 & 1{,}041 & 1{,}586 & 4.33 & 13.48 \\
+\hline
+\end{tabular}
+\end{table}
+\begin{table}[tbp]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\caption{Outcomes without a proof of optimality. Dashes indicate unavailable measurements.}
+\label{tab:geographic-timeout}
+\begin{tabular}{lrlrrr}
+\hline
+Profile & Seed & Method & Incumbent & Bound & Gap (\%) \\
+\hline
+30/120 & 2 & KN & 91.2879 & 83.5495 & 8.48 \\
+30/120 & 3 & KN & 103.4247 & 99.7329 & 3.57 \\
+30/120 & 2 & G-Direct & 92.0322 & 89.5102 & 2.74 \\
+40/80 & 2 & KN & 55.2590 & 54.0406 & 2.20 \\
+\hline
+\end{tabular}
+\end{table}

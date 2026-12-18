@@ -23,7 +23,7 @@ include("problems/problems.jl")
 export Master
 export BendersSeq, BendersSeqInOut, BendersBnB
 export ClassicalOracle, UnifiedOracle, ParetoOracle, SeparableOracle
-export SplitOracle, GraphNormOracle
+export SplitOracle
 export AggregateQueryCutOracle
 export solve!
 
@@ -77,8 +77,7 @@ export UFLKnapsackOracle, UFLKnapsackOracleParam
 export read_GK_data, read_cfl_file, read_cflp_benchmark_data
 export read_uflp_benchmark_data, read_Simple_data
 export generate_geographic_uflp, update_geographic_uflp_master_model!
-export update_geographic_uflp_aggregate_master_model!
-export update_geographic_uflp_sub_model!, GeographicUFLPDualOracle
+export GeographicUFLPDualOracle
 export read_stochastic_capacited_facility_location_problem, read_snip_data
 export read_stochastic_uncapacitated_facility_location_problem
 export update_knapsack_master_model!, update_sub_gbc_model!
