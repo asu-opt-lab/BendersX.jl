@@ -4,11 +4,15 @@ using HiGHS
 using JuMP
 import MathOptInterface as MOI
 
+include(joinpath(@__DIR__, "..", "src", "GeographicUFLPExample.jl"))
+using .GeographicUFLPExample
+
 function geographic_uflp_test_optimizer()
     return optimizer_with_attributes(HiGHS.Optimizer, MOI.Silent() => true)
 end
 
 @testset "Geographic cardinality-constrained UFLP" begin
+    @test_throws ArgumentError UFLKnapsackOracleParam(slim = true)
     instance = generate_geographic_uflp(6, 12, 2; seed = 17)
 
     # Aggregate slack must not hide an individual customer violation, even
@@ -58,6 +62,9 @@ end
                 verbose = false,
             ),
             split_index_selection_rule = TrivialSplit(),
+            transfer_master_constraints = false,
+            add_linking_lower_bounds = false,
+            add_linking_upper_bounds = false,
             disjunctive_cut_append_rule = NoDisjunctiveCuts(),
             add_benders_cuts_to_master = 0,
             strengthened = false,
@@ -102,8 +109,7 @@ end
         )
         @test !dual_in_epigraph
         @test !split_in_epigraph
-        @test all(isfinite, split_values)
-        @test split_values ≈ q_values atol = 1.0e-7
+        @test all(isinf, split_values)
         @test length(dual_cuts) == 1
         dual_depth = BendersX.evaluate_violation(first(dual_cuts), x_query, t_query)
         @test length(split_cuts) == 1
@@ -138,3 +144,5 @@ end
     @test feasible
     @test length(cuts) == 1
 end
+
+include("graph_normalization.jl")

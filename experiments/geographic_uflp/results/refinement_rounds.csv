@@ -1,0 +1,13 @@
+facilities,customers,cardinality,seed,method,status,callbacks,refinement_rounds
+30,60,8,2,split_graph,Optimal(),711,836
+30,60,8,2,split_graph_most_fractional,Optimal(),429,534
+30,60,8,3,split_graph,Optimal(),554,636
+30,60,8,3,split_graph_most_fractional,Optimal(),444,557
+30,120,8,2,split_graph,Optimal(),1365,1508
+30,120,8,2,split_graph_most_fractional,Optimal(),1419,1636
+30,120,8,3,split_graph,Optimal(),948,1083
+30,120,8,3,split_graph_most_fractional,Optimal(),1132,1337
+40,80,10,2,split_graph,Optimal(),927,1054
+40,80,10,2,split_graph_most_fractional,Optimal(),654,813
+40,80,10,3,split_graph,Optimal(),1275,1421
+40,80,10,3,split_graph_most_fractional,Optimal(),932,1160

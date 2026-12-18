@@ -5,6 +5,9 @@ using Printf
 using Random
 import MathOptInterface as MOI
 
+include(joinpath(@__DIR__, "..", "src", "GeographicUFLPExample.jl"))
+using .GeographicUFLPExample
+
 benchmark_optimizer() = optimizer_with_attributes(
     CPLEX.Optimizer,
     "CPXPARAM_Threads" => 1,
@@ -45,7 +48,17 @@ end
 
 const PAPER_METHODS = (:split_graph, :split_graph_most_fractional, :knapsack_slim, :dual_graph)
 
-function build_geographic_bnb_oracle(master, instance, method; dcglp_verbose, only_violated_dcglp)
+function count_lp_solves!(model, count = Ref(0))
+    if model !== nothing
+        set_optimize_hook(model, function (lp; kwargs...)
+            count[] += 1
+            return optimize!(lp; ignore_optimize_hook = true, kwargs...)
+        end)
+    end
+    return count
+end
+
+function build_geographic_bnb_oracle(master, instance, method; dcglp_verbose)
     if method === :knapsack_slim
         return UFLKnapsackOracle(instance.data;
             param = UFLKnapsackOracleParam(slim = true, add_only_violated_cuts = true))
@@ -55,12 +68,15 @@ function build_geographic_bnb_oracle(master, instance, method; dcglp_verbose, on
     end
     split_rule = method === :split_graph_most_fractional ? MostFractional() : TrivialSplit()
     typical = UFLKnapsackOracle(instance.data;
-        param = UFLKnapsackOracleParam(slim = false, add_only_violated_cuts = only_violated_dcglp))
+        param = UFLKnapsackOracleParam(slim = false, add_only_violated_cuts = true))
     return SplitOracle(master, (typical, typical);
         normalization = GraphNormalization(instance.graph),
         param = SplitOracleParam(;
             dcglp_param = DcglpParam(optimizer = benchmark_optimizer(), verbose = dcglp_verbose),
             split_index_selection_rule = split_rule,
+            transfer_master_constraints = method === :split_graph_most_fractional,
+            add_linking_lower_bounds = method === :split_graph_most_fractional,
+            add_linking_upper_bounds = method === :split_graph_most_fractional,
             disjunctive_cut_append_rule = NoDisjunctiveCuts(),
             add_benders_cuts_to_master = 0,
             strengthened = false,
@@ -74,22 +90,24 @@ function solve_geographic_bnb_case(
     time_limit = 600.0,
     user_cut_frequency = 0,
     dcglp_verbose = false,
-    only_violated_dcglp = false,
 )
     master = Master(
         instance;
         model = update_geographic_uflp_master_model!,
         optimizer = benchmark_optimizer(),
     )
+    refinement_rounds = Ref(0)
     function build_callback_oracle(callback_method)
         inner = build_geographic_bnb_oracle(
-            master, instance, callback_method; dcglp_verbose, only_violated_dcglp,
+            master, instance, callback_method; dcglp_verbose,
         )
+        inner isa SplitOracle && count_lp_solves!(inner.dcglp, refinement_rounds)
         callback_method === :knapsack_slim && return inner
         typical = UFLKnapsackOracle(instance.data;
             param = UFLKnapsackOracleParam(slim = false, add_only_violated_cuts = true))
         return AggregateQueryCutOracle(inner, typical)
     end
+    # G-Split run uses G-Oracle at integer candidates
     lazy_method = method === :split_graph_most_fractional ? :split_graph : method
     oracle = CountedBendersOracle(
         build_callback_oracle(lazy_method),
@@ -138,6 +156,7 @@ function solve_geographic_bnb_case(
         converged = env.termination_status == Optimal(),
         wall_seconds,
         oracle_seconds = sum(oracle.oracle_seconds),
+        refinement_rounds = refinement_rounds[],
         solver_seconds,
         callbacks = [
             (
@@ -153,7 +172,7 @@ end
 
 function print_bnb_result(n_facilities, n_customers, cardinality, seed, method, result)
     @printf(
-        "SUMMARY,%d,%d,%d,%d,%s,%s,%d,%.10f,%.10f,%.6g,%d,%d,%d,%d,%d,%s,%.4f,%.4f,%.4f\n",
+        "SUMMARY,%d,%d,%d,%d,%s,%s,%d,%.10f,%.10f,%.6g,%d,%d,%d,%d,%d,%s,%.4f,%.4f,%.4f,%d\n",
         n_facilities,
         n_customers,
         cardinality,
@@ -173,6 +192,7 @@ function print_bnb_result(n_facilities, n_customers, cardinality, seed, method, 
         result.wall_seconds,
         result.solver_seconds,
         result.oracle_seconds,
+        result.refinement_rounds,
     )
     for row in result.callbacks
         @printf(
@@ -192,15 +212,17 @@ function print_bnb_result(n_facilities, n_customers, cardinality, seed, method, 
 end
 
 function main()
+    length(ARGS) <= 8 || throw(ArgumentError(
+        "expected at most 8 arguments: facilities, seeds, time limit, user-cut frequency, preset, verbosity, first seed, customers",
+    ))
     n_facilities = isempty(ARGS) ? 20 : parse(Int, ARGS[1])
     n_seeds = length(ARGS) < 2 ? 1 : parse(Int, ARGS[2])
     time_limit = length(ARGS) < 3 ? 600.0 : parse(Float64, ARGS[3])
     user_cut_frequency = length(ARGS) < 4 ? 0 : parse(Int, ARGS[4])
     requested_method = length(ARGS) < 5 ? "shared_violated_aggregate_comparison" : ARGS[5]
     dcglp_verbose = length(ARGS) < 6 ? false : parse(Bool, ARGS[6])
-    only_violated_dcglp = length(ARGS) < 7 ? false : parse(Bool, ARGS[7])
-    first_seed = length(ARGS) < 8 ? 1 : parse(Int, ARGS[8])
-    n_customers = length(ARGS) < 9 ? 2 * n_facilities : parse(Int, ARGS[9])
+    first_seed = length(ARGS) < 7 ? 1 : parse(Int, ARGS[7])
+    n_customers = length(ARGS) < 8 ? 2 * n_facilities : parse(Int, ARGS[8])
     n_seeds >= 1 || throw(ArgumentError("the number of seeds must be positive"))
     first_seed >= 0 || throw(ArgumentError("the first seed must be nonnegative"))
     n_customers >= 1 || throw(ArgumentError("the number of customers must be positive"))
@@ -211,11 +233,11 @@ function main()
     for method in PAPER_METHODS
         Random.seed!(1)
         solve_geographic_bnb_case(warmup, method;
-            time_limit, user_cut_frequency = cut_frequency(method), only_violated_dcglp = true)
+            time_limit, user_cut_frequency = cut_frequency(method))
     end
     results = NamedTuple[]
 
-    println("# SUMMARY: facilities,customers,cardinality,seed,method,status,node_count,obj_bound,obj_val,rel_gap,n_lazy_cuts,n_user_cuts,callback_calls,generated_cuts,submitted_cuts,one_cut_each,wall_s,solver_s,oracle_s")
+    println("# SUMMARY: facilities,customers,cardinality,seed,method,status,node_count,obj_bound,obj_val,rel_gap,n_lazy_cuts,n_user_cuts,callback_calls,generated_cuts,submitted_cuts,one_cut_each,wall_s,solver_s,oracle_s,refinement_rounds")
     println("# CALLBACK: facilities,customers,cardinality,seed,method,callback_id,x,cuts,is_in_L,oracle_s")
     flush(stdout)
     for seed in first_seed:(first_seed + n_seeds - 1)
@@ -237,7 +259,6 @@ function main()
                 time_limit,
                 user_cut_frequency = cut_frequency(method),
                 dcglp_verbose,
-                only_violated_dcglp,
             )
             push!(results, (; n_facilities, n_customers, cardinality, seed, method, result...))
             print_bnb_result(n_facilities, n_customers, cardinality, seed, method, result)

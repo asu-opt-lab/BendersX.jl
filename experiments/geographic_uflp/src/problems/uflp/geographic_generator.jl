@@ -105,9 +105,9 @@ The graph normalization bounds each epigraph scale symmetrically by
 nonnegative scale because the cut coefficient on recourse is its negative.
 The oracle uses one auxiliary variable per customer, matching
 [`UFLKnapsackOracle`](@ref).
-Membership is checked customerwise, consistent with the master epigraph vector.
-The cut maximizes graph-normalized separation depth. A separate unnormalized
-recourse LP supplies the customerwise epigraph membership test.
+The LP optimum determines graph-normalized separation depth and membership
+within `param.zero_tol`. Use `AggregateQueryCutOracle` to obtain recourse
+estimates at a separated candidate.
 """
 mutable struct GeographicUFLPDualOracle <: AbstractTypicalOracle
     model::Model
@@ -115,9 +115,6 @@ mutable struct GeographicUFLPDualOracle <: AbstractTypicalOracle
     facility_dual::Matrix{VariableRef}
     epigraph_scale::Vector{VariableRef}
     normalization::GraphNormalization
-    recourse_model::Model
-    recourse_demand_dual::Vector{VariableRef}
-    recourse_facility_dual::Matrix{VariableRef}
     param::BasicOracleParam
 
     function GeographicUFLPDualOracle(
@@ -158,30 +155,12 @@ mutable struct GeographicUFLPDualOracle <: AbstractTypicalOracle
         set_upper_bound.(epigraph_scale, scale_limit)
         @constraint(model, epigraph_validity, epigraph_scale .>= 0)
 
-        recourse_model = Model()
-        set_optimizer_checked!(
-            recourse_model,
-            optimizer,
-            "GeographicUFLPDualOracle recourse model",
-        )
-        @variable(recourse_model, recourse_demand_dual[1:J])
-        @variable(recourse_model, recourse_facility_dual[1:I, 1:J] <= 0)
-        @objective(recourse_model, Max, sum(recourse_demand_dual))
-        @constraint(
-            recourse_model,
-            recourse_dual_feasibility[i in 1:I, j in 1:J],
-            recourse_demand_dual[j] + recourse_facility_dual[i, j] <=
-                data.costs[i, j] * data.demands[j],
-        )
         return new(
             model,
             collect(demand_dual),
             Matrix(facility_dual),
             collect(epigraph_scale),
             normalization,
-            recourse_model,
-            collect(recourse_demand_dual),
-            Matrix(recourse_facility_dual),
             param,
         )
     end
@@ -202,20 +181,13 @@ function generate_cuts(
         throw(DimensionMismatch("GeographicUFLPDualOracle auxiliary dimension mismatch"))
 
     set_time_limit_sec(oracle.model, time_limit)
-    set_time_limit_sec(oracle.recourse_model, time_limit)
     for i in eachindex(x_value), j in eachindex(oracle.demand_dual)
         set_objective_coefficient(oracle.model, oracle.facility_dual[i, j], x_value[i])
-        set_objective_coefficient(
-            oracle.recourse_model,
-            oracle.recourse_facility_dual[i, j],
-            x_value[i],
-        )
     end
     for k in eachindex(t_value)
         set_objective_coefficient(oracle.model, oracle.epigraph_scale[k], -t_value[k])
     end
     optimize!(oracle.model)
-    optimize!(oracle.recourse_model)
 
     status = termination_status(oracle.model)
     status == MOI.TIME_LIMIT &&
@@ -223,27 +195,10 @@ function generate_cuts(
     status == MOI.OPTIMAL || throw(UnexpectedModelStatusException(
         "GeographicUFLPDualOracle: unexpected termination status $status",
     ))
-    recourse_status = termination_status(oracle.recourse_model)
-    recourse_status == MOI.TIME_LIMIT &&
-        throw(TimeLimitException("GeographicUFLPDualOracle: recourse time limit reached"))
-    recourse_status == MOI.OPTIMAL || throw(UnexpectedModelStatusException(
-        "GeographicUFLPDualOracle: unexpected recourse status $recourse_status",
-    ))
-
     slope = vec(sum(value.(oracle.facility_dual); dims = 2))
     intercept = sum(value.(oracle.demand_dual))
     eta = value.(oracle.epigraph_scale)
     cut = Hyperplane(slope, .-eta, Float64(intercept))
-    recourse_demand = value.(oracle.recourse_demand_dual)
-    recourse_facility = value.(oracle.recourse_facility_dual)
-    recourse_values = [
-        recourse_demand[j] + sum(recourse_facility[i, j] * x_value[i] for i in eachindex(x_value))
-        for j in eachindex(recourse_demand)
-    ]
-    is_in_L = all(
-        recourse_values[j] <= t_value[j] * (1 + oracle.param.rtol) +
-        oracle.param.atol / tol_normalize
-        for j in eachindex(recourse_values)
-    )
-    return is_in_L, [cut], recourse_values
+    is_in_L = objective_value(oracle.model) <= oracle.param.zero_tol
+    return is_in_L, [cut], is_in_L ? copy(t_value) : fill(Inf, length(t_value))
 end

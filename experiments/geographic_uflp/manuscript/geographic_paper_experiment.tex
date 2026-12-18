@@ -4,7 +4,7 @@
 We compare four cut generators in a common branch-and-cut implementation.
 \begin{enumerate}
 \item \textbf{KN} submits the average of the customer Benders cuts violated at the candidate.
-\item \textbf{G-Direct} also computes a graph-normalized cut from an explicit dual assignment LP. A separate recourse LP supplies customer costs for the membership test.
+\item \textbf{G-Direct} also computes a graph-normalized cut from an explicit dual assignment LP. In the reported runs, a separate recourse LP supplies customer costs for the membership test.
 \item \textbf{G-Oracle} computes the additional graph-normalized cut by refinement with the same customer knapsack oracle. The implementation uses a trivial split, fixes one branch inactive, and refines the other.
 \item \textbf{G-Split} uses the same refinement routine, with a binary split on the facility coordinate closest to $1/2$ among fractional coordinates. In branch-and-cut, it uses G-Oracle at integer candidates.
 \end{enumerate}
@@ -38,7 +38,13 @@ All methods use integer lazy callbacks. The G-Split configuration uses G-Oracle 
 \subsection{Results}
 
 \paragraph{Separation at shared queries.}
-Table~\ref{tab:geographic-fixed} isolates cut generation from search. Over the 24 queries, G-Oracle agrees with G-Direct to within $3\times10^{-13}$ in absolute depth, and G-Split agrees with the explicit split LP to within $3.1\times10^{-13}$. G-Split exceeds the base depth on eight queries at a threshold of $10^{-8}$, including all six uniform boundary queries. This is an example of separation from the split hull when the candidate belongs to the base epigraph. KN has much smaller graph-normalized violations, but its closed-form aggregate takes less than 0.12~ms on average for each profile.
+Table~\ref{tab:geographic-fixed} isolates cut generation from search. Over the 24 queries, G-Oracle agrees with G-Direct to within $3\times10^{-13}$ in absolute depth, and G-Split agrees with the explicit split LP to within $3.1\times10^{-13}$.
+
+At a threshold of $10^{-8}$, G-Split increases depth on eight of the 24 queries. All six uniform boundary queries have zero base depth and positive split depth, ranging from 0.0010 to 0.0346. None of the uniform deficit queries show a measurable increase. One mixed fractional query increases from 4.7897 to 4.7947, and one integer deficit query increases from 32.9190 to 32.9597. Averaging across query types and rounding to two decimals obscures most of these gains.
+
+Depth increases only if the split hull excludes every closest contact point in the base epigraph under graph normalization. The most-fractional rule chooses a coordinate from its value at the query, so it can leave a closest base contact point in the split hull. At the uniform boundary queries, the query itself belongs to the base epigraph and lies outside the selected split hull. Agreement with the explicit split LP confirms that the equal depths on the other queries persist when the selected split is solved directly.
+
+KN has much smaller graph-normalized violations, but its closed-form aggregate takes less than 0.12~ms on average for each profile.
 
 G-Oracle uses several LP solves per query, yet its mean oracle time is lower than G-Direct's on each profile. At 30/120, the times are 12.8 and 89.5~ms, respectively. At that profile the G-Oracle LP has 1,323 variables and at most 2,028 rows, compared with 3,840 variables and 8,430 rows in the direct separation LP. G-Direct also solves a recourse LP with 3,720 variables and 7,200 rows, and its time in the table includes that solve. G-Split requires more oracle time than G-Oracle, but it is faster than the explicit split reference on every profile.
 \begin{table}[tbp]
@@ -77,25 +83,25 @@ Table~\ref{tab:geographic-timeout} lists the four time-limited runs. On 30/120 w
 \begin{table}[tbp]
 \centering
 \small
-\setlength{\tabcolsep}{4pt}
-\caption{Branch-and-cut results from two seeds per profile (facilities/customers). Counts are totals. Oracle and wall time are means in seconds over both seeds.}
+\setlength{\tabcolsep}{3pt}
+\caption{Branch-and-cut results from two seeds per profile (facilities/customers). Counts are totals. Oracle and wall time are means in seconds over both seeds. Rounds per call divide the total DCGLP solves by the total oracle callbacks across both seeds. For G-Split, both counts include integer and fractional separation.}
 \label{tab:geographic-bnb}
-\begin{tabular}{llrrrrrr}
+\begin{tabular}{llrrrrrrr}
 \hline
-Profile & Method & Optimal & Cuts & Nodes & Callbacks & Oracle & Wall \\
+Profile & Method & Optimal & Cuts & Nodes & Callbacks & Rounds/call & Oracle & Wall \\
 \hline
-30/60 & KN & 2/2 & 2{,}923 & 13{,}207 & 2{,}942 & 0.08 & 17.69 \\
- & G-Direct & 2/2 & 2{,}656 & 2{,}049 & 1{,}349 & 11.50 & 18.61 \\
- & G-Oracle & 2/2 & 2{,}490 & 2{,}060 & 1{,}265 & 1.37 & 7.44 \\
- & G-Split & 2/2 & 1{,}718 & 825 & 873 & 1.57 & 3.64 \\
-30/120 & KN & 0/2 & 6{,}545 & 8{,}692 & 6{,}563 & 0.47 & 120.00 \\
- & G-Direct & 1/2 & 3{,}907 & 1{,}627 & 1{,}970 & 45.82 & 85.71 \\
- & G-Oracle & 2/2 & 4{,}592 & 5{,}834 & 2{,}313 & 5.94 & 69.36 \\
- & G-Split & 2/2 & 5{,}062 & 1{,}134 & 2{,}551 & 8.38 & 52.78 \\
-40/80 & KN & 1/2 & 3{,}922 & 23{,}048 & 3{,}941 & 0.17 & 83.18 \\
- & G-Direct & 2/2 & 3{,}418 & 3{,}280 & 1{,}726 & 36.89 & 58.30 \\
- & G-Oracle & 2/2 & 4{,}362 & 4{,}397 & 2{,}202 & 4.15 & 35.30 \\
- & G-Split & 2/2 & 3{,}134 & 1{,}041 & 1{,}586 & 4.33 & 13.48 \\
+30/60 & KN & 2/2 & 2{,}923 & 13{,}207 & 2{,}942 & -- & 0.08 & 17.69 \\
+ & G-Direct & 2/2 & 2{,}656 & 2{,}049 & 1{,}349 & -- & 11.50 & 18.61 \\
+ & G-Oracle & 2/2 & 2{,}490 & 2{,}060 & 1{,}265 & 1.16 & 1.37 & 7.44 \\
+ & G-Split & 2/2 & 1{,}718 & 825 & 873 & 1.25 & 1.57 & 3.64 \\
+30/120 & KN & 0/2 & 6{,}545 & 8{,}692 & 6{,}563 & -- & 0.47 & 120.00 \\
+ & G-Direct & 1/2 & 3{,}907 & 1{,}627 & 1{,}970 & -- & 45.82 & 85.71 \\
+ & G-Oracle & 2/2 & 4{,}592 & 5{,}834 & 2{,}313 & 1.12 & 5.94 & 69.36 \\
+ & G-Split & 2/2 & 5{,}062 & 1{,}134 & 2{,}551 & 1.17 & 8.38 & 52.78 \\
+40/80 & KN & 1/2 & 3{,}922 & 23{,}048 & 3{,}941 & -- & 0.17 & 83.18 \\
+ & G-Direct & 2/2 & 3{,}418 & 3{,}280 & 1{,}726 & -- & 36.89 & 58.30 \\
+ & G-Oracle & 2/2 & 4{,}362 & 4{,}397 & 2{,}202 & 1.12 & 4.15 & 35.30 \\
+ & G-Split & 2/2 & 3{,}134 & 1{,}041 & 1{,}586 & 1.24 & 4.33 & 13.48 \\
 \hline
 \end{tabular}
 \end{table}

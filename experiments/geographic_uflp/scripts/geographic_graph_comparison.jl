@@ -47,7 +47,7 @@ function direct_disjunctive_cgp(instance, normalization, split_index)
     @constraint(lp, conx[i in 1:n], sum(x[i, :]) - sx[i] == 0)
     @constraint(lp, cont[j in 1:m], sum(t[j, :]) - st[j] == 0)
     @objective(lp, Min, tau)
-    BendersX.add_graph_normalization_constraints!(normalization, lp, tau, sx, st)
+    GeographicUFLPExample.add_graph_normalization_constraints!(normalization, lp, tau, sx, st)
     return lp
 end
 
@@ -87,6 +87,9 @@ function comparison_oracle(instance, master, method, normalization, typical)
             dcglp_param = DcglpParam(optimizer = benchmark_optimizer(),
                 gap_tolerance = 1e-8, halt_limit = 250, iter_limit = 250, verbose = false),
             split_index_selection_rule = method === :split_refinement ? MostFractional() : TrivialSplit(),
+            transfer_master_constraints = method === :split_refinement,
+            add_linking_lower_bounds = method === :split_refinement,
+            add_linking_upper_bounds = method === :split_refinement,
             disjunctive_cut_append_rule = NoDisjunctiveCuts(),
             add_benders_cuts_to_master = 0,
             strengthened = false,
@@ -120,19 +123,6 @@ model_size(model::Model) = (num_variables(model), num_constraints(model; count_v
 separation_model(::CountedUFLP) = nothing
 separation_model(oracle::GeographicUFLPDualOracle) = oracle.model
 separation_model(oracle::SplitOracle) = oracle.dcglp
-recourse_model(::BendersX.AbstractOracle) = nothing
-recourse_model(oracle::GeographicUFLPDualOracle) = oracle.recourse_model
-
-function count_lp_solves!(model)
-    count = Ref(0)
-    if model !== nothing
-        set_optimize_hook(model, function (lp; kwargs...)
-            count[] += 1
-            return optimize!(lp; ignore_optimize_hook = true, kwargs...)
-        end)
-    end
-    return count
-end
 
 function measure_fixed(io, query_io, instance, seed, limit; record = true, slim_knapsack = false)
     master = make_master(instance)
@@ -141,9 +131,7 @@ function measure_fixed(io, query_io, instance, seed, limit; record = true, slim_
         typical = customer_oracle(instance; slim = slim_knapsack && method === :knapsack)
         setup_seconds = @elapsed oracle = comparison_oracle(instance, master, method, normalization, typical)
         model = separation_model(oracle)
-        recourse = recourse_model(oracle)
-        (; method, typical, oracle, model, recourse, lp_solves = count_lp_solves!(model),
-            recourse_solves = count_lp_solves!(recourse), setup_seconds)
+        (; method, typical, oracle, model, lp_solves = count_lp_solves!(model), setup_seconds)
     end
     n, m = instance.data.n_facilities, instance.data.n_customers
     for (index, query) in enumerate(fixed_queries(instance, seed))
@@ -161,7 +149,6 @@ function measure_fixed(io, query_io, instance, seed, limit; record = true, slim_
         runs = map(tracked) do run
             Random.seed!(rng_seed)
             run.lp_solves[] = 0
-            run.recourse_solves[] = 0
             run.typical.calls = 0
             seconds = @elapsed inside, cuts, _ = BendersX.generate_cuts(run.oracle, x, t; time_limit = limit)
             raw = maximum(cut -> BendersX.evaluate_violation(cut, x, t), cuts; init = 0.0)
@@ -176,7 +163,6 @@ function measure_fixed(io, query_io, instance, seed, limit; record = true, slim_
             end
             (; run.method, inside, raw, depth, seconds, calls = run.typical.calls,
                 lp_solves = run.lp_solves[], size = model_size(run.model),
-                recourse_solves = run.recourse_solves[], recourse_size = model_size(run.recourse),
                 run.setup_seconds)
         end
         base_depth = runs[2].depth
@@ -186,7 +172,7 @@ function measure_fixed(io, query_io, instance, seed, limit; record = true, slim_
                 expected = run.method === :split_refinement ? disjunctive_depth : base_depth
                 println(io, join((n, m, seed, query.name, split_index, run.method, run.inside,
                     run.raw, run.depth, expected, expected - run.depth, run.seconds,
-                    run.calls, run.lp_solves, run.size..., run.recourse_solves, run.recourse_size...,
+                    run.calls, run.lp_solves, run.size..., 0, 0, 0,
                     run.setup_seconds), ','))
             end
             println(io, join((n, m, seed, query.name, split_index, :direct_disjunctive_reference,

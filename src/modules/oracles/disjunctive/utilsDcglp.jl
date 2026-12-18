@@ -12,9 +12,7 @@ Build the DCGLP used by [`SplitOracle`](@ref).
 The method first constructs the common global-auxiliary DCGLP formulation
 through `build_dcglp_base`, then adds the normalization constraint defined by
 `normalization`. `dim_t` is the master's complete auxiliary dimension.
-Graph normalization keeps the master's explicit zero lower bounds on
-auxiliary coordinates. Graph-normalized `TrivialSplit` skips the transfer
-of linking rows and bounds.
+`param.transfer_master_constraints` controls whether master linking rows and bounds are copied.
 
 Returns the constructed JuMP model.
 """
@@ -25,12 +23,7 @@ function build_dcglp(
     ;
     dim_t::Int,
 )
-    transfer_auxiliary_nonnegativity = normalization isa GraphNormalization
-    transfer_master_constraints = !(transfer_auxiliary_nonnegativity &&
-                                    param.split_index_selection_rule isa TrivialSplit)
-    dcglp, tau, sx, st = build_dcglp_base(
-        master, param; dim_t, transfer_master_constraints, transfer_auxiliary_nonnegativity,
-    )
+    dcglp, tau, sx, st = build_dcglp_base(master, param; dim_t)
 
     add_normalization_constraint!(normalization, master, dcglp, tau, sx, st)
 
@@ -41,17 +34,17 @@ end
     build_dcglp_base(
         master::AbstractMaster,
         param::SplitOracleParam,
-        ; dim_t, transfer_master_constraints = true, transfer_auxiliary_nonnegativity = false,
+        ; dim_t, auxiliary_lower_bounds = fill(-1.0e6, dim_t),
     )
 
 Build the common DCGLP formulation shared by all normalization schemes.
 
 The method creates global auxiliary variables for the two sides of the split
 and introduces the variables `tau`, `sx`, and `st` used by the normalization.
-When `transfer_master_constraints` is enabled, it also copies supported
+When `param.transfer_master_constraints` is enabled, it also copies supported
 linear constraints and bounds on the master linking variables.
-`transfer_auxiliary_nonnegativity` copies explicit zero lower bounds on
-the master auxiliary variables into each branch.
+`auxiliary_lower_bounds` supplies unscaled auxiliary lower bounds for each
+branch.
 
 Normalization-specific constraints are not added by this method.
 
@@ -65,10 +58,11 @@ function build_dcglp_base(
     param::SplitOracleParam,
     ;
     dim_t::Int,
-    transfer_master_constraints::Bool = true,
-    transfer_auxiliary_nonnegativity::Bool = false,
+    auxiliary_lower_bounds::AbstractVector{<:Real} = fill(-1.0e6, dim_t),
 )
     dim_t > 0 || throw(ArgumentError("build_dcglp_base: `dim_t` must be positive."))
+    length(auxiliary_lower_bounds) == dim_t ||
+        throw(DimensionMismatch("DCGLP requires one auxiliary lower bound per coordinate"))
     linking_vars = linking_variables(master)
     num_linking_vars = length(linking_vars)
 
@@ -78,21 +72,17 @@ function build_dcglp_base(
     @variable(dcglp, omega_x[1:2, 1:num_linking_vars])
     @variable(dcglp, omega_t[1:2, 1:dim_t])
 
-    auxiliary_lower_bounds = fill(-1.0e6, dim_t)
-    if transfer_auxiliary_nonnegativity
-        for (j, t) in enumerate(auxiliary_variables(master))
-            if has_lower_bound(t) && iszero(lower_bound(t))
-                auxiliary_lower_bounds[j] = 0.0
-            end
-        end
-    end
     @constraint(dcglp, [i in 1:2], omega_t[i, :] .>= auxiliary_lower_bounds .* omega_0[i])
-    @constraint(dcglp, coneta[i in 1:2, j in 1:num_linking_vars], 0 >= -omega_0[i] + omega_x[i, j])
-    @constraint(dcglp, condelta[i in 1:2, j in 1:num_linking_vars], 0 >= -omega_x[i, j])
+    if param.add_linking_upper_bounds
+        @constraint(dcglp, coneta[i in 1:2, j in 1:num_linking_vars], 0 >= -omega_0[i] + omega_x[i, j])
+    end
+    if param.add_linking_lower_bounds
+        @constraint(dcglp, condelta[i in 1:2, j in 1:num_linking_vars], 0 >= -omega_x[i, j])
+    end
 
     @constraint(dcglp, con0, omega_0[1] + omega_0[2] == 1)
 
-    if transfer_master_constraints
+    if param.transfer_master_constraints
         source_model = master_model(master)
         for i in 1:2
             transfer_scaled_linear_rows_and_bounds_with_types!(
@@ -294,8 +284,7 @@ function solve_dcglp!(
             check_lb_improvement!(state, log; zero_tol = oracle.param.zero_tol)
             # Several rounds of branch cuts may be needed before a graph split
             # separates a query that already belongs to the convex epigraph.
-            if normalization isa GraphNormalization &&
-               !(oracle.param.split_index_selection_rule isa TrivialSplit) &&
+            if continue_zero_depth_refinement(normalization, oracle.param.split_index_selection_rule) &&
                state.LB < oracle.param.zero_tol &&
                (!isempty(benders_cuts[1]) || !isempty(benders_cuts[2]))
                 log.consecutive_no_improvement = 0
@@ -326,19 +315,8 @@ function solve_dcglp!(
             )
             oracle.param.dcglp_param.verbose && print_disjunctive_cut(oracle, cut, x_value, t_value; zero_tol = oracle.param.zero_tol)
             store_dcglp_disjunctive_cut!(oracle, cut, hyperplanes)
-            # The disjunctive cut separates the query but does not provide
-            # recourse values for BendersSeq's upper-bound update. Evaluate the
-            # original query with a typical oracle so that a finite feasible
-            # upper bound is available as well.
-            weights = log.iterations[end].values[:ω_0]
-            active = weights[1] >= oracle.param.zero_tol ? 1 : 2
-            _, _, recourse_values = generate_cuts(
-                oracle.typical_oracles[active],
-                x_value,
-                t_value;
-                time_limit = get_sec_remaining(log.start_time, time_limit),
-            )
-            return false, hyperplanes, recourse_values
+            # Recourse at the original query is independent of DCGLP separation.
+            return false, hyperplanes, fill(Inf, oracle.dim_auxiliary)
         end
 
         if all(log.iterations[end].is_in_L) # optimal termination with both points in the oracle feasible region
@@ -379,13 +357,11 @@ function read_dcglp_solution!(oracle::SplitOracle, state::DcglpState)
     end
     tau_value = value(dcglp[:tau])
     state.values[:tau] = tau_value
-    if first(branches) == 1
-        state.values[:sx] = value.(dcglp[:sx])
-    end
+    state.values[:sx] = value.(dcglp[:sx])
     state.LB = tau_value
 end
 
-active_dcglp_branches(dcglp::Model) = haskey(dcglp, :con_inactive_graph_branch) ? (2:2) : (1:2)
+active_dcglp_branches(dcglp::Model) = haskey(dcglp, :con_inactive_branch) ? (2:2) : (1:2)
 
 """
     collect_dcglp_benders_cuts!(

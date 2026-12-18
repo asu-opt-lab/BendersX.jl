@@ -9,9 +9,10 @@ oracle configured to return individual cuts, such as
 For a graph cut plus one aggregate, configure the separation oracle to
 return only its graph cut.
 
-The separation oracle determines membership and supplies recourse values.
-The wrapper evaluates the typical oracle at a separated candidate and
-averages the cuts whose violation exceeds `zero_tol`.
+The separation oracle determines target membership. At a separated candidate,
+one call to the typical oracle supplies the original-query recourse estimates
+and the cuts to average. The wrapper returns those estimates even when no
+customer cut exceeds `zero_tol`.
 """
 struct AggregateQueryCutOracle{S <: AbstractOracle,T <: AbstractOracle} <: AbstractOracle
     separation::S
@@ -41,13 +42,13 @@ function generate_cuts(
     in_target && return result
     remaining = get_sec_remaining(started, Float64(time_limit))
     remaining > 0 || return result
-    _, candidates, _ = try
+    _, candidates, recourse = try
         generate_cuts(oracle.typical, x_value, t_value; tol_normalize, time_limit = remaining)
     catch err
         err isa TimeLimitException || rethrow()
         return result
     end
     violated = filter(cut -> evaluate_violation(cut, x_value, t_value) > oracle.zero_tol, candidates)
-    isempty(violated) && return result
+    isempty(violated) && return false, cuts, recourse
     return false, vcat(cuts, [aggregate(violated)]), recourse
 end

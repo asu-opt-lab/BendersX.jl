@@ -1,7 +1,7 @@
-include(joinpath(@__DIR__, "..", "geographic_graph_comparison.jl"))
+include(joinpath(@__DIR__, "geographic_graph_comparison.jl"))
 
 output = isempty(ARGS) ?
-    joinpath(@__DIR__, "..", "results", "geographic_paper_fractional_split_bnb") : only(ARGS)
+    joinpath(@__DIR__, "..", "results") : only(ARGS)
 mkpath(output)
 limit = 120.0
 warmup = generate_geographic_uflp(6, 12, 2; seed = 1)

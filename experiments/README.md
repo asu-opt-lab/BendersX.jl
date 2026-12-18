@@ -17,3 +17,9 @@ Benders configurations, and result handling. Their command-line options
 select instances and set run parameters. SLURM launchers in
 `benchmarks/scripts/` record study settings and submit jobs. Adjust their
 partition, account, and module settings for your cluster before running them.
+
+## Manuscript example
+
+The [geographic UFLP example](geographic_uflp/README.md) has its own Julia
+environment, local model and oracle extensions, benchmark drivers, and
+manuscript data.

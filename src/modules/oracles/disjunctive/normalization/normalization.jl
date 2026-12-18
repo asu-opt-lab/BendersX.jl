@@ -9,7 +9,6 @@ Available normalization schemes include:
 
 - [`LpDistanceNormalization`](@ref): Uses an ``L_p``-distance normalization.
 - [`ReversePolarNormalization`](@ref): Uses a reverse-polar normalization.
-- [`GraphNormalization`](@ref): Uses mass-preserving graph transportation and upward auxiliary displacements.
 
 See also: [`SplitOracle`](@ref), [`SplitOracleParam`](@ref)
 """
@@ -72,6 +71,8 @@ function disjunctive_cut_normalization_value(
     throw(UnimplementedInterfaceException("update disjunctive_cut_normalization_value for $(typeof(normalization))"))
 end
 
+# Defaults for normalization and split rules that use the standard DCGLP.
+continue_zero_depth_refinement(::AbstractNormalization, ::SplitIndexSelectionRule) = false
+
 include("normalizationLpDistance.jl")
 include("normalizationReversePolar.jl")
-include("normalizationGraph.jl")

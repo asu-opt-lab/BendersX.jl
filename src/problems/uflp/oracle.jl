@@ -8,8 +8,9 @@ separation routine used for the uncapacitated facility location problem.
 
 # Fields
 - `slim::Bool`: If `true`, aggregate generated cuts into a single hyperplane.
-  Membership is still checked customerwise because the auxiliary vector has
-  one epigraph coordinate per customer.
+  Requires `add_only_violated_cuts=true` so slack from satisfied customers
+  cannot cancel a violation in the aggregate. Membership is still checked
+  customerwise.
 - `add_only_violated_cuts::Bool`: If `true`, skip non-violated per-customer cuts.
 - `rtol::Float64`: Relative tolerance used to decide whether a cut is violated.
 
@@ -28,6 +29,8 @@ mutable struct UFLKnapsackOracleParam <: AbstractOracleParam
     rtol::Float64
 
     function UFLKnapsackOracleParam(; slim = false, add_only_violated_cuts = false, rtol = 1e-9)
+        slim && !add_only_violated_cuts &&
+            throw(ArgumentError("slim=true requires add_only_violated_cuts=true"))
         new(slim, add_only_violated_cuts, rtol)
     end
 end
@@ -99,6 +102,7 @@ function generate_cuts(oracle::UFLKnapsackOracle, x_value::Vector{Float64}, t_va
         throw(TimeLimitException("UFLKnapsackOracle: Time limit reached during cut generation"))
     end
 
+    # A critical facility of -1 marks a customer whose cut is filtered out.
     customers = findall(x -> x != -1, critical_facility)
 
     # Membership is customerwise even in slim mode: the DCGLP operates on the

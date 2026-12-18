@@ -363,7 +363,7 @@ using CPLEX
                     @test isapprox(mip_opt_val, env.obj_value, atol=1e-5)
                 end
             end
-            # To test the slim version, pass UFLKnapsackOracleParam(slim = true) to the oracle constructor.
+            # To test the slim version, pass UFLKnapsackOracleParam(slim = true, add_only_violated_cuts = true) to the oracle constructor.
         end
     end
 end

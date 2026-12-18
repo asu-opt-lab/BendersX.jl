@@ -13,6 +13,9 @@ Parameters controlling [`SplitOracle`](@ref).
 - `add_benders_cuts_to_master::Int`: Controls how byproduct Benders cuts are added to the master: unconditionally (`1`), only when violated (`2`), or not at all (`0`).
 - `fraction_of_benders_cuts_to_master::Float64`: Fraction of generated Benders cuts selected for addition to the master. Must lie in `(0, 1]`.
 - `reuse_dcglp::Bool`: Whether the DCGLP model is reused across oracle evaluations.
+- `transfer_master_constraints::Bool`: Whether to copy supported master linking rows and variable bounds into each DCGLP branch at construction.
+- `add_linking_lower_bounds::Bool`: Whether to add the DCGLP's built-in scaled bounds `omega_x >= 0` (`condelta`).
+- `add_linking_upper_bounds::Bool`: Whether to add the DCGLP's built-in scaled bounds `omega_x <= omega_0` (`coneta`). Either bound can be omitted for an unlifted, unstrengthened `TrivialSplit`.
 - `strengthened::Bool`: Whether strengthened disjunctive cuts are generated.
 - `lift::Bool`: Whether to apply the lifting procedure for master variables whose candidate values are approximately zero or one.
 - `fallback_to_typical_cuts::Bool`: Whether to fall back to typical Benders cuts when disjunctive cut generation encounters an error.
@@ -27,6 +30,9 @@ Parameters controlling [`SplitOracle`](@ref).
         add_benders_cuts_to_master = 1,
         fraction_of_benders_cuts_to_master = 1.0,
         reuse_dcglp = true,
+        transfer_master_constraints = true,
+        add_linking_lower_bounds = true,
+        add_linking_upper_bounds = true,
         strengthened = true,
         lift = false,
         fallback_to_typical_cuts = true,
@@ -42,6 +48,9 @@ mutable struct SplitOracleParam <: AbstractOracleParam
     add_benders_cuts_to_master::Int
     fraction_of_benders_cuts_to_master::Float64
     reuse_dcglp::Bool
+    transfer_master_constraints::Bool
+    add_linking_lower_bounds::Bool
+    add_linking_upper_bounds::Bool
     strengthened::Bool
     lift::Bool
     fallback_to_typical_cuts::Bool
@@ -54,12 +63,20 @@ mutable struct SplitOracleParam <: AbstractOracleParam
         add_benders_cuts_to_master::Union{Bool,Int} = 1,
         fraction_of_benders_cuts_to_master::Float64 = 1.0,
         reuse_dcglp::Bool = true,
+        transfer_master_constraints::Bool = true,
+        add_linking_lower_bounds::Bool = true,
+        add_linking_upper_bounds::Bool = true,
         strengthened::Bool = true,
         lift::Bool = false,
         fallback_to_typical_cuts::Bool = true,
         zero_tol::Float64 = 1e-9
     )
         add_benders_cuts_to_master = add_benders_cuts_to_master isa Bool ? Int(add_benders_cuts_to_master) : add_benders_cuts_to_master
+
+        if !(add_linking_lower_bounds && add_linking_upper_bounds) &&
+           !(split_index_selection_rule isa TrivialSplit && !lift && !strengthened)
+            throw(ArgumentError("DCGLP linking bounds can be omitted only for unlifted, unstrengthened TrivialSplit"))
+        end
 
         add_benders_cuts_to_master in 0:2 ||
             throw(
@@ -82,6 +99,9 @@ mutable struct SplitOracleParam <: AbstractOracleParam
             add_benders_cuts_to_master,
             fraction_of_benders_cuts_to_master,
             reuse_dcglp,
+            transfer_master_constraints,
+            add_linking_lower_bounds,
+            add_linking_upper_bounds,
             strengthened,
             lift,
             fallback_to_typical_cuts,

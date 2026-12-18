@@ -253,28 +253,6 @@ $p \in \{1,2,\infty\}$, while `ReversePolarNormalization(...)` provides
 reverse-polar normalization.
 
 
-For a master with fixed cardinality, `GraphNormalization(edges; kappa=1.0)`
-measures the cost of reaching the epigraph by exchanging mass between linking
-variables and raising auxiliary coordinates. Supply a connected graph as
-`(i, j, length)` tuples in the master's linking-variable order. The LP charges
-the edge length per unit exchanged and `1 / kappa` per unit of upward
-auxiliary displacement. For convex epigraph separation, pass the same typical
-oracle in both slots and select `TrivialSplit()`.
-
-```julia
-normalization = GraphNormalization([(1, 2, 0.8), (2, 3, 1.2)]; kappa = 1.0)
-oracle = SplitOracle(
-    master, (typical_oracle, typical_oracle);
-    normalization,
-    param = SplitOracleParam(;
-        split_index_selection_rule = TrivialSplit(),
-        strengthened = false,
-        add_benders_cuts_to_master = 0,
-        disjunctive_cut_append_rule = NoDisjunctiveCuts(),
-    ),
-)
-```
-
 The remaining
 behavior is controlled through `SplitOracleParam`. Key options include:
 - Split selection
@@ -287,6 +265,7 @@ behavior is controlled through `SplitOracleParam`. Key options include:
     - `lift`: applies lifting based on variables fixed to 0 or 1.
 - DCGLP reuse
     - `reuse_dcglp`: reuses the DCGLP model from previous cut generation.
+    - `transfer_master_constraints`: copies supported master linking constraints and bounds into each branch at construction. Defaults to `true`.
 These options allow fine-grained control over performance and numerical
 robustness.
 

@@ -1,7 +1,7 @@
 """
     GraphNormalization(edges; kappa = 1.0)
 
-Normalize a cut `a' * x + c' * t <= b` using a connected undirected graph on the
+Normalize a cut `a_x' * x + a_t' * t <= b` using a connected undirected graph on the
 master's linking variables. Each edge is an `(i, j, length)` tuple with a positive
 finite length. Indices follow [`linking_variables`](@ref). Edge orientation is arbitrary.
 
@@ -9,7 +9,7 @@ The geometric separation LP charges `length` per unit of mass sent along an
 edge in either direction and `1 / kappa` per unit of upward displacement in
 each auxiliary coordinate. The contact point has the same total linking mass
 as the query. The corresponding cut satisfies
-`abs(a[i] - a[j]) <= length` and `-1 / kappa <= c[j] <= 0` for an epigraph.
+`abs(a_x[i] - a_x[j]) <= length` and `-1 / kappa <= a_t[j] <= 0` for an epigraph.
 
 Use with a master that fixes the sum of its linking variables and a target
 that is an epigraph in its auxiliary variables. For convex epigraph separation,
@@ -34,6 +34,23 @@ struct GraphNormalization <: AbstractNormalization
         return new(graph, weight)
     end
 end
+
+function build_dcglp(
+    master::AbstractMaster, normalization::GraphNormalization, param::SplitOracleParam;
+    dim_t::Int,
+)
+    # Geographic assignment costs are nonnegative in every branch.
+    dcglp, tau, sx, st = build_dcglp_base(master, param; dim_t, auxiliary_lower_bounds = zeros(dim_t))
+    if param.split_index_selection_rule isa TrivialSplit && !param.add_linking_lower_bounds
+        # The active G-Oracle contact must have nonnegative facility mass.
+        @constraint(dcglp, condelta, dcglp[:omega_x][2, :] .>= 0)
+    end
+    add_normalization_constraint!(normalization, master, dcglp, tau, sx, st)
+    return dcglp
+end
+
+continue_zero_depth_refinement(::GraphNormalization, ::SplitIndexSelectionRule) = true
+continue_zero_depth_refinement(::GraphNormalization, ::TrivialSplit) = false
 
 function check_graph_connectivity(edges, n)
     neighbors = [Int[] for _ in 1:n]
