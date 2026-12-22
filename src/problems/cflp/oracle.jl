@@ -102,7 +102,7 @@ function generate_cuts(oracle::CFLKnapsackOracle, x_value::Vector{Float64}, t_va
 
         a_x = KP_values # Vector{Float64}
         a_0 = sum(μ) 
-        if sub_obj_val >= t_value[1] * (1 + oracle.param.rtol)
+        if _violates(sub_obj_val, t_value[1], oracle.param.rtol, oracle.param.atol / tol_normalize)
             return false, [Hyperplane(a_x, a_t, a_0)], [sub_obj_val]
         else
             return true, [Hyperplane(a_x, a_t, a_0)], deepcopy(t_value)

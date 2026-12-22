@@ -71,7 +71,7 @@ Basic parameters for Benders oracles.
 
 # Fields
 
-- `rtol` and `atol` determine the threshold for identifying a violation. Specifically, a violation is detected when `sub_obj_val` >= `t_value` * (1 + `rtol`) + `atol` in the finite-optimal subproblem case.
+- `rtol` and `atol` determine the threshold for identifying a violation. Specifically, a violation is detected when `sub_obj_val - t_value > rtol * abs(t_value) + atol` in the finite-optimal subproblem case.
 - `zero_tol` specifies the threshold below which a value is considered zero.
 
 The default values are `rtol = 1e-9`, `atol = 0.0`, and `zero_tol = 1e-9`.
@@ -85,6 +85,17 @@ struct BasicOracleParam <: AbstractOracleParam
         new(rtol, atol, zero_tol)
     end
 end
+
+"""
+    _violates(f_x, t, rtol, atol) -> Bool
+
+Return `true` if the subproblem value `f_x` exceeds the auxiliary value `t` by more than the tolerance
+`rtol * abs(t) + atol`, i.e. if the candidate violates `t >= f(x)` and a cut must be added.
+
+The strict inequality makes a candidate with `f_x == t` feasible even when `atol = 0` (e.g. `f_x = t = 0`),
+and `abs(t)` keeps the tolerance nonnegative when `t` is negative.
+"""
+_violates(f_x::Real, t::Real, rtol::Real, atol::Real) = f_x - t > rtol * abs(t) + atol
 
 # ---------------------------------------------------------------------------- 
 # Concrete oracle implementations 

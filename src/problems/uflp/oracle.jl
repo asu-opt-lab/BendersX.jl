@@ -71,6 +71,7 @@ auxiliary_dimension(oracle::UFLKnapsackOracle) = oracle.J
 function generate_cuts(oracle::UFLKnapsackOracle, x_value::Vector{Float64}, t_value::Vector{Float64}; tol_normalize = 1.0, time_limit = 3600.0)
     tic = time()
     critical_facility = Vector{Int}(undef, oracle.J)
+    violated = BitVector(undef, oracle.J)
     for j in 1:oracle.J
         sorted_indices = oracle.sorted_indices[j]
         c_sorted = oracle.sorted_cost_demands[j]
@@ -82,21 +83,26 @@ function generate_cuts(oracle::UFLKnapsackOracle, x_value::Vector{Float64}, t_va
         # Calculate objective value contribution
         oracle.obj_values[j] = c_sorted[k] - (k > 1 ? sum((c_sorted[k] - c_sorted[i]) * x_sorted[i] for i in 1:k-1) : 0)
 
-        if oracle.obj_values[j] >= t_value[j] * (1 + oracle.param.rtol)
-            critical_facility[j] = k
-        else
-            critical_facility[j] = oracle.param.add_only_violated_cuts ? -1 : k
-        end
+        critical_facility[j] = k
+        violated[j] = _violates(oracle.obj_values[j], t_value[j], oracle.param.rtol, 0.0)
     end
     
     if get_sec_remaining(tic, time_limit) <= 0.0
         throw(TimeLimitException("UFLKnapsackOracle: Time limit reached during cut generation"))
     end
 
-    customers = findall(x -> x != -1, critical_facility)
-
     # is_in_L should be determined by the sum of t's, must not individually
-    is_in_L = sum(oracle.obj_values) >= sum(t_value) * (1 + oracle.param.rtol) ? false : true
+    is_in_L = !_violates(sum(oracle.obj_values), sum(t_value), oracle.param.rtol, 0.0)
+
+    customers = if !oracle.param.add_only_violated_cuts
+        1:oracle.J
+    elseif any(violated) || is_in_L
+        findall(violated)
+    else
+        # `|sum(t)| < sum(|t|)` (mixed-sign `t`) or rounding can make the sum violated while no single
+        # customer exceeds its own relative tolerance; still separate the most violated customer
+        [argmax(oracle.obj_values .- t_value)]
+    end
 
     hyperplanes = Vector{Hyperplane}()
     for j in customers
@@ -113,10 +119,11 @@ function generate_cuts(oracle::UFLKnapsackOracle, x_value::Vector{Float64}, t_va
         push!(hyperplanes, h)
     end
 
-    if is_in_L
-        return !(oracle.param.slim) ? (true, hyperplanes, deepcopy(t_value)) : (true, [aggregate(hyperplanes)], deepcopy(t_value))
+    if oracle.param.slim
+        # `aggregate` returns its (empty) input when no customer has a cut; return a zero hyperplane instead
+        hyperplanes = isempty(hyperplanes) ? [Hyperplane(length(x_value), oracle.J)] : [aggregate(hyperplanes)]
     end
-    return !(oracle.param.slim) ? (false, hyperplanes, deepcopy(oracle.obj_values)) : (false, [aggregate(hyperplanes)], deepcopy(oracle.obj_values))
+    return is_in_L ? (true, hyperplanes, deepcopy(t_value)) : (false, hyperplanes, deepcopy(oracle.obj_values))
 end
 
 function find_critical_item(c::Vector{Float64}, x::Vector{Float64})
