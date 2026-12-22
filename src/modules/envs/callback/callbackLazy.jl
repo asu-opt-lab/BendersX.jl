@@ -45,6 +45,10 @@ function lazy_callback(
     auxiliary_vars = auxiliary_variables(master)
     status = JuMP.callback_node_status(cb_data, model)
     if status == MOI.CALLBACK_NODE_STATUS_INTEGER
+        if log.time_limit_reached
+            callback_terminate(cb_data, model, true)
+            return
+        end
 
         state = BendersBnBState()
         
@@ -57,7 +61,12 @@ function lazy_callback(
         state.values[:t] = JuMP.callback_value.(cb_data, auxiliary_vars)
 
         state.oracle_time = @elapsed begin
-            state.is_in_L, hyperplanes, state.f_x = generate_cuts(callback.oracle, state.values[:x], state.values[:t]; time_limit = get_sec_remaining(log, param))
+            state.is_in_L, hyperplanes, state.f_x = try
+                generate_cuts(callback.oracle, state.values[:x], state.values[:t]; time_limit = get_sec_remaining(log, param))
+            catch e
+                _terminate_on_time_limit(e, cb_data, model, log, true) || rethrow()
+                return   # the solver has been told to stop
+            end
             cuts = !state.is_in_L ? hyperplanes_to_expression(
                 model,
                 hyperplanes,

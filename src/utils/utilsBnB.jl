@@ -74,6 +74,8 @@ Log of node-level activity during a Benders branch-and-bound solve.
 - `preprocessing_time::Float64`: Time spent in preprocessing before branch-and-bound.
 - `total_time::Float64`: Total elapsed time of the solve.
 - `fractional_nodes_since_cut::Int`: Number of processed fractional nodes since the last user-cut evaluation.
+- `time_limit_reached::Bool`: Whether the time limit reached during cut generation inside a callback stopped the solver with its results kept (see [`callback_terminate`](@ref) and [`keeps_results_after_callback_exception`](@ref)).
+- `solver_returned::Bool`: Whether the master's branch-and-bound solve returned, normally or stopped at the time limit; the solver's bound and node count are reported only then.
 
 See also: [`BendersBnBState`](@ref), [`BendersBnBParam`](@ref), [`BendersBnB`](@ref)
 """
@@ -86,8 +88,10 @@ mutable struct BendersBnBLog <: AbstractBendersBnBLog
     preprocessing_time::Float64
     total_time::Float64
     fractional_nodes_since_cut::Int
+    time_limit_reached::Bool
+    solver_returned::Bool
     function BendersBnBLog()
-        new(Vector{BendersBnBState}(), 0, 0, 0, time(), 0.0, 0.0, 0)
+        new(Vector{BendersBnBState}(), 0, 0, 0, time(), 0.0, 0.0, 0, false, false)
     end
 end
 
@@ -180,33 +184,44 @@ Convert the Benders branch-and-bound log and solve result into a one-row summary
 
 The returned data frame contains solver-level node statistics, preprocessing time, total solve time, objective bound, objective value, relative optimality gap, and lazy/user-cut counts.
 
-If the master optimizer has not been called, the objective and bound fields are reported as unavailable.
+If the branch-and-bound solve did not return (e.g. the time limit was reached during preprocessing), the bound, objective value and gap are reported as unavailable (`-Inf`, `Inf`, `Inf`). The node count is `-1` when unavailable or not reported by the solver. The relative gap is `|obj_val - obj_bound| / |obj_val|`, computed from the reported values.
 
 See also: [`BendersBnB`](@ref)
 """
 function to_dataframe(env::AbstractBendersBnB, log::BendersBnBLog)
     model = master_model(env.master)
-    if termination_status(model) == MOI.OPTIMIZE_NOT_CALLED
-        return DataFrame(
-            node_count = 0,
-            preprocessing_time = log.preprocessing_time,
-            time = log.total_time,
-            obj_bound = -Inf,
-            obj_val = Inf,
-            rel_gap = Inf,
-            n_lazy_cuts = log.n_lazy_cuts,
-            n_user_cuts = log.n_user_cuts
-        )
+    if log.solver_returned
+        # read from the solver: JuMP reports no results after an exception that GLPK survives
+        node_count = _node_count(model)
+        obj_bound = MOI.get(JuMP.backend(model), MOI.ObjectiveBound())
+        # a solver stopped before it has a bound reports a huge value (e.g. CPLEX: -1e75, Gurobi: -1e100)
+        abs(obj_bound) >= 1.0e75 && (obj_bound = copysign(Inf, obj_bound))
+        obj_val = env.obj_value
     else
-        return DataFrame(
-            node_count = JuMP.node_count(model),
-            preprocessing_time = log.preprocessing_time,
-            time = log.total_time,
-            obj_bound = JuMP.objective_bound(model),
-            obj_val = env.obj_value,
-            rel_gap = has_values(model) ? JuMP.relative_gap(model) : Inf,
-            n_lazy_cuts = log.n_lazy_cuts,
-            n_user_cuts = log.n_user_cuts
-        )
+        node_count, obj_bound, obj_val = -1, -Inf, Inf
     end
+    rel_gap = _relative_gap(obj_val, obj_bound)
+    return DataFrame(
+        node_count = node_count,
+        preprocessing_time = log.preprocessing_time,
+        time = log.total_time,
+        obj_bound = obj_bound,
+        obj_val = obj_val,
+        rel_gap = rel_gap,
+        n_lazy_cuts = log.n_lazy_cuts,
+        n_user_cuts = log.n_user_cuts
+    )
+end
+
+"""
+Handle an exception `e` thrown by an oracle inside a callback. If it is a `TimeLimitException` and the solver
+can be stopped with [`callback_terminate`](@ref), record it in `log` and return `true`; otherwise return `false`
+(the callback then rethrows `e`).
+"""
+function _terminate_on_time_limit(e, cb_data, model::Model, log::BendersBnBLog, lazy::Bool)
+    (e isa TimeLimitException && callback_terminate(cb_data, model, lazy)) || return false
+    # the solver may call the callback again before it stops: warn once
+    log.time_limit_reached || @warn e.msg * " (solver stopped from the callback)"
+    log.time_limit_reached = true
+    return true
 end

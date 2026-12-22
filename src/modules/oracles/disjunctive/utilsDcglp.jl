@@ -188,6 +188,12 @@ function transfer_scaled_linear_rows_and_bounds_with_types!(
 end
 
 """
+Whether the DCGLP was solved to optimality with duals, so that its solution can be read and a disjunctive cut
+built from its duals. After a time limit, the duals may exist (`has_duals`) but belong to a non-optimal solve.
+"""
+_dcglp_solved_with_duals(dcglp::Model) = is_solved_and_feasible(dcglp; allow_local = false, dual = true)
+
+"""
     solve_dcglp!(
         oracle::SplitOracle,
         x_value::Vector{Float64},
@@ -243,7 +249,7 @@ function solve_dcglp!(
                 state.master_time = @elapsed begin
                     set_time_limit_sec(dcglp, get_sec_remaining(log.start_time, time_limit))
                     optimize!(dcglp)
-                    if is_solved_and_feasible(dcglp; allow_local = false, dual = true)
+                    if _dcglp_solved_with_duals(dcglp)
                         read_dcglp_solution!(oracle, state)
                     elseif termination_status(dcglp) == TIME_LIMIT
                         break
@@ -282,7 +288,7 @@ function solve_dcglp!(
 
         # If the final DCGLP lower bound is sufficiently positive, construct a disjunctive cut. Otherwise, fallback to a typical oracle.
         current_lb = log.iterations[end].LB
-        if current_lb >= oracle.param.zero_tol && has_duals(dcglp)
+        if current_lb >= oracle.param.zero_tol && _dcglp_solved_with_duals(dcglp)
             cut = build_dcglp_disjunctive_cut(
                 normalization,
                 dcglp,

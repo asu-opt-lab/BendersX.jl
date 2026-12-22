@@ -160,24 +160,36 @@ function solve!(env::BendersBnB)
         # Configure solver parameters
         set_time_limit_sec(model, get_sec_remaining(log, param))
         set_optimizer_attribute(model, MOI.Silent(), !param.verbose)
-        set_optimizer_attribute(model, MOI.RelativeGapTolerance(), param.gap_tolerance)
+        if MOI.supports(JuMP.backend(model), MOI.RelativeGapTolerance())
+            set_optimizer_attribute(model, MOI.RelativeGapTolerance(), param.gap_tolerance)
+        else
+            # e.g. GLPK: the MIP gap can then only be set through the solver's own optimizer attributes
+            @warn "BendersBnB: the master solver does not support MOI.RelativeGapTolerance, so gap_tolerance = $(param.gap_tolerance) is not applied; set the solver's own MIP gap parameter through the optimizer attributes instead." maxlog = 1
+        end
         
         # Solve the master problem
-        JuMP.optimize!(model)
-        
+        try
+            JuMP.optimize!(model)
+        catch e
+            # GLPK.jl stops the search when a callback throws and rethrows the exception wrapped in a
+            # CapturedException; the solver keeps a valid bound and incumbent (see `keeps_results_after_callback_exception`)
+            (e isa CapturedException && e.ex isa TimeLimitException && keeps_results_after_callback_exception(model)) || rethrow()
+            @warn e.ex.msg
+            log.time_limit_reached = true
+        end
+        log.solver_returned = true
         log.total_time = time() - log.start_time
 
-        # Process termination status
-        status = termination_status(model)
+        # Process termination status; read from the solver because JuMP reports OPTIMIZE_NOT_CALLED after an exception
+        status = MOI.get(JuMP.backend(model), MOI.TerminationStatus())
         if status == MOI.OPTIMAL
             env.termination_status = Optimal()
-            env.obj_value = JuMP.objective_value(model)
-        elseif status == MOI.TIME_LIMIT
+        elseif status == MOI.TIME_LIMIT || (status == MOI.INTERRUPTED && log.time_limit_reached)
             env.termination_status = TimeLimit()
-            env.obj_value = has_values(model) ? JuMP.objective_value(model) : Inf
         else
             throw(UnexpectedModelStatusException("BendersBnB: master $(status)"))
         end
+        env.obj_value = _master_objective_value(model)
        
         df = to_dataframe(env, log)
 
@@ -187,6 +199,10 @@ function solve!(env::BendersBnB)
         
         return df
     catch e
+        # GLPK.jl wraps exceptions thrown inside callbacks in a CapturedException
+        if e isa CapturedException && e.ex isa Union{TimeLimitException, UnexpectedModelStatusException}
+            e = e.ex
+        end
         if e isa TimeLimitException
             @warn e.msg
             env.termination_status = TimeLimit()
